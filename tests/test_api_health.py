@@ -13,7 +13,16 @@ def test_liveness_endpoint():
         assert data["auto_trading_enabled"] is False
 
 
-def test_readiness_endpoint():
+def test_readiness_endpoint(monkeypatch):
+    monkeypatch.setattr(
+        "backend.api.routes_health.check_gemini_health",
+        lambda: {
+            "status": "connected",
+            "configured_model": "gemini-4-hydrogen",
+            "structured_output_verified": True,
+            "analysis_only_acknowledged": True,
+        },
+    )
     with TestClient(app) as client:
         response = client.get("/readyz")
         assert response.status_code == 200
