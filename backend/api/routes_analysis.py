@@ -284,6 +284,17 @@ def run_full_pair_analysis(
         "symbol": canonical_symbol,
         "timeframe": canonical_tf,
         "candle_source": candle_source,
+        "chart_candles": [
+            {
+                "open_time_utc": c["open_time_utc"].isoformat() if hasattr(c["open_time_utc"], "isoformat") else str(c["open_time_utc"]),
+                "open": str(c["open"]),
+                "high": str(c["high"]),
+                "low": str(c["low"]),
+                "close": str(c["close"]),
+                "tick_volume": int(c.get("tick_volume", 0)),
+            }
+            for c in candles[-150:]
+        ],
         "decision": decision_packet,
         "ai_synthesis": synthesis_packet,
         "technical": tech_report,
@@ -301,6 +312,17 @@ def run_full_pair_analysis(
         full_report_json=full_bundle,
         data_freshness_json={
             "candle_source": candle_source,
+        "chart_candles": [
+            {
+                "open_time_utc": c["open_time_utc"].isoformat() if hasattr(c["open_time_utc"], "isoformat") else str(c["open_time_utc"]),
+                "open": str(c["open"]),
+                "high": str(c["high"]),
+                "low": str(c["low"]),
+                "close": str(c["close"]),
+                "tick_volume": int(c.get("tick_volume", 0)),
+            }
+            for c in candles[-150:]
+        ],
             "candle_timestamp_utc": tech_report["candle_timestamp_utc"],
             "candle_freshness_seconds": freshness_seconds,
             "evaluated_at_utc": now_utc.isoformat(),
