@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 class BackendApiClient:
     """HTTP client communicating with the local FastAPI Forex AI Assistant backend."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: float = 45.0) -> None:
+    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: float = 120.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
