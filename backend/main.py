@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from backend.api.routes_health import router as health_router
+from backend.api.routes_integrations import router as integrations_router
+from backend.api.routes_webhooks import router as webhooks_router
 from backend.core.config import get_settings
 from backend.core.logging_config import setup_logging
 from backend.db.session import get_engine
@@ -36,3 +38,5 @@ app = FastAPI(
 )
 
 app.include_router(health_router)
+app.include_router(webhooks_router)
+app.include_router(integrations_router)

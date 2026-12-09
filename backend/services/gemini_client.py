@@ -1,6 +1,6 @@
 import time
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -60,7 +60,7 @@ def check_gemini_health(max_retries: int = 3) -> dict[str, Any]:
                     response_schema=GeminiPingResponse,
                 ),
             )
-            parsed: GeminiPingResponse | None = response.parsed
+            parsed = cast(GeminiPingResponse | None, response.parsed)
             return {
                 "status": "connected",
                 "configured_model": settings.gemini_model,

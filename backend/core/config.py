@@ -39,8 +39,20 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = Field(default=SecretStr(""))
     gemini_model: str = Field(default="gemini-4-hydrogen")
 
-    # Webhook Authentication
+    # Security & Webhooks
     webhook_secret: SecretStr = Field(default=SecretStr(""))
+
+    # Myfxbook Official API (Optional until configured)
+    myfxbook_base_url: str = Field(default="https://www.myfxbook.com/api")
+    myfxbook_email: SecretStr = Field(default=SecretStr(""))
+    myfxbook_password: SecretStr = Field(default=SecretStr(""))
+
+    # Authorized Economic Calendar Provider
+    economic_calendar_provider: str = Field(default="finnhub")
+    economic_calendar_api_url: str = Field(
+        default="https://finnhub.io/api/v1/calendar/economic"
+    )
+    economic_calendar_api_key: SecretStr = Field(default=SecretStr(""))
 
     @field_validator("enable_auto_trading")
     @classmethod
