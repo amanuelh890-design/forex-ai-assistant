@@ -1,0 +1,377 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.core.logging_config import setup_logging
+from backend.db.models import (
+    AnalysisHistory,
+    ForexSymbol,
+    FundamentalAnalysis,
+    SentimentAnalysis,
+    TechnicalAnalysis,
+    TradingSignal,
+)
+from backend.db.session import get_db
+from backend.engines.fundamental_engine import FundamentalAnalysisEngine
+from backend.engines.mtf_and_strength_engine import MultiTimeframeAndStrengthEngine
+from backend.engines.sentiment_engine import SentimentAnalysisEngine
+from backend.engines.technical_engine import TechnicalAnalysisEngine
+from backend.engines.trading_intelligence import TradingIntelligenceEngine
+from backend.services.ai_intelligence import GeminiIntelligenceService
+from backend.services.calendar_service import EconomicCalendarService
+from backend.services.mt5_service import MT5ReadOnlyService
+from backend.services.myfxbook_service import MyfxbookService
+from backend.services.normalizer import (
+    infer_pip_size,
+    normalize_symbol,
+    normalize_timeframe,
+    split_currency_pair,
+)
+
+logger = setup_logging()
+router = APIRouter(prefix="/api/v1", tags=["Analysis & AI"])
+
+
+class RunAnalysisRequest(BaseModel):
+    symbol: str = Field(..., min_length=6, max_length=32, examples=["EURUSD"])
+    timeframe: str = Field(default="H1", min_length=1, max_length=16, examples=["H1"])
+    candle_count: int = Field(default=150, ge=30, le=2000)
+    include_mtf: bool = Field(default=True)
+    mtf_timeframes: list[str] = Field(default_factory=lambda: ["D1", "H4", "H1", "M15"])
+    policy_overrides: dict[str, float] | None = Field(default=None)
+    institutional_bias_override: str | None = Field(default=None)
+    supplied_candles: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Optional pre-fetched OHLC candles; when omitted, live candles are fetched from MT5.",
+    )
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=2, max_length=4000)
+    symbol: str | None = Field(default=None, max_length=32)
+    context_snapshot: dict[str, Any] | None = Field(default=None)
+
+
+def _get_or_create_symbol(db: Session, canonical_symbol: str, digits: int = 5) -> ForexSymbol:
+    row = db.execute(
+        select(ForexSymbol).where(ForexSymbol.symbol == canonical_symbol)
+    ).scalar_one_or_none()
+    if row is not None:
+        return row
+
+    base_ccy, quote_ccy = split_currency_pair(canonical_symbol)
+    row = ForexSymbol(
+        symbol=canonical_symbol,
+        base_currency=base_ccy,
+        quote_currency=quote_ccy,
+        pip_size=infer_pip_size(canonical_symbol, digits=digits),
+        digits=digits,
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+@router.post("/analysis/run")
+def run_full_pair_analysis(
+    request: RunAnalysisRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Execute the full multi-pillar Forex analysis pipeline for a currency pair and timeframe,
+    synthesize structured AI reasoning, and persist all records to Neon PostgreSQL.
+    """
+    try:
+        canonical_symbol = normalize_symbol(request.symbol)
+        canonical_tf = normalize_timeframe(request.timeframe)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    mt5_svc = MT5ReadOnlyService()
+    tech_engine = TechnicalAnalysisEngine()
+    mtf_engine = MultiTimeframeAndStrengthEngine(tech_engine)
+    fund_engine = FundamentalAnalysisEngine()
+    sent_engine = SentimentAnalysisEngine()
+    cal_svc = EconomicCalendarService()
+    ti_engine = TradingIntelligenceEngine()
+    ai_svc = GeminiIntelligenceService()
+
+    freshness_seconds: float | None = None
+    digits = 3 if canonical_symbol.endswith("JPY") else 5
+
+    if request.supplied_candles:
+        candles = request.supplied_candles
+        candle_source = "supplied_snapshot"
+    else:
+        mt5_res = mt5_svc.fetch_ohlc_candles(
+            canonical_symbol,
+            canonical_tf,
+            count=request.candle_count,
+        )
+        if mt5_res.get("status") != "ok":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Unable to retrieve live OHLC candles for {canonical_symbol} ({canonical_tf}): "
+                    f"{mt5_res.get('status')}. Ensure MetaTrader 5 terminal is open and logged in."
+                ),
+            )
+        candles = mt5_res["candles"]
+        freshness_seconds = mt5_res.get("freshness_seconds")
+        candle_source = "mt5"
+        mt5_svc.persist_candles_to_db(db, canonical_symbol, canonical_tf, candles, digits=digits)
+
+    try:
+        tech_report = tech_engine.analyze(canonical_symbol, canonical_tf, candles)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    mtf_report: dict[str, Any] | None = None
+    if request.include_mtf and not request.supplied_candles:
+        candles_by_tf: dict[str, list[dict[str, Any]]] = {canonical_tf: candles}
+        for raw_tf in request.mtf_timeframes:
+            try:
+                tf_code = normalize_timeframe(raw_tf)
+            except ValueError:
+                continue
+            if tf_code in candles_by_tf:
+                continue
+            sub_res = mt5_svc.fetch_ohlc_candles(canonical_symbol, tf_code, count=100)
+            if sub_res.get("status") == "ok" and len(sub_res["candles"]) >= 30:
+                candles_by_tf[tf_code] = sub_res["candles"]
+        if len(candles_by_tf) > 1:
+            mtf_report = mtf_engine.analyze_multi_timeframe(canonical_symbol, candles_by_tf)
+
+    fund_report = fund_engine.analyze_pair(
+        db,
+        canonical_symbol,
+        policy_overrides=request.policy_overrides,
+    )
+
+    myfx_svc = MyfxbookService()
+    live_outlook_item: dict[str, Any] | None = None
+    if myfx_svc.is_configured():
+        outlook_res = myfx_svc.fetch_community_outlook(canonical_symbol)
+        if outlook_res.get("status") == "ok" and outlook_res["symbols"]:
+            live_outlook_item = outlook_res["symbols"][0]
+            live_outlook_item["fetched_at_utc"] = outlook_res["fetched_at_utc"].isoformat()
+
+    sent_report = sent_engine.analyze_pair(
+        db,
+        canonical_symbol,
+        retail_outlook_live=live_outlook_item,
+        institutional_bias_override=request.institutional_bias_override,
+    )
+    event_risk = cal_svc.get_pair_event_risks(db, canonical_symbol, lookahead_hours=24)
+
+    decision_packet = ti_engine.evaluate_opportunity(
+        symbol=canonical_symbol,
+        timeframe=canonical_tf,
+        technical=tech_report,
+        fundamental=fund_report,
+        sentiment=sent_report,
+        mtf=mtf_report,
+        event_risk=event_risk,
+        candle_freshness_seconds=freshness_seconds,
+        digits=digits,
+    )
+
+    synthesis_packet = ai_svc.synthesize_structured_report(
+        decision_packet=decision_packet,
+        technical_report=tech_report,
+        fundamental_report=fund_report,
+        sentiment_report=sent_report,
+        mtf_report=mtf_report,
+    )
+
+    sym_row = _get_or_create_symbol(db, canonical_symbol, digits=digits)
+    now_utc = datetime.now(timezone.utc)
+    candle_dt = datetime.fromisoformat(tech_report["candle_timestamp_utc"])
+
+    db.add(
+        TechnicalAnalysis(
+            symbol_id=sym_row.id,
+            timeframe=canonical_tf,
+            trend_direction=tech_report["trend_direction"],
+            market_structure=tech_report["market_structure"],
+            indicators=tech_report["indicators"],
+            key_levels=tech_report["key_levels"],
+            score=Decimal(str(tech_report["score"])),
+            candle_timestamp_utc=candle_dt,
+        )
+    )
+
+    db.add(
+        FundamentalAnalysis(
+            symbol_id=sym_row.id,
+            base_outlook=fund_report["base_currency"]["outlook"],
+            quote_outlook=fund_report["quote_currency"]["outlook"],
+            pair_bias=fund_report["pair_bias"],
+            score=Decimal(str(fund_report["score"])),
+            verified_factors={
+                "base": fund_report["base_currency"]["verified_economic_data"],
+                "quote": fund_report["quote_currency"]["verified_economic_data"],
+            },
+            analyst_interpretation=fund_report["analyst_interpretation"],
+            data_timestamp_utc=now_utc,
+        )
+    )
+
+    retail_block = sent_report["retail_positioning"]
+    db.add(
+        SentimentAnalysis(
+            symbol_id=sym_row.id,
+            classification=sent_report["classification"],
+            retail_long_pct=(
+                Decimal(str(retail_block["retail_long_pct"]))
+                if retail_block["retail_long_pct"] is not None
+                else None
+            ),
+            retail_short_pct=(
+                Decimal(str(retail_block["retail_short_pct"]))
+                if retail_block["retail_short_pct"] is not None
+                else None
+            ),
+            institutional_bias=sent_report["institutional_positioning"]["classification"],
+            news_sentiment_score=(
+                Decimal(str(sent_report["news_sentiment"]["score"]))
+                if sent_report["news_sentiment"]["score"] is not None
+                else None
+            ),
+            sources_metadata=sent_report["data_quality"],
+            data_timestamp_utc=now_utc,
+        )
+    )
+
+    tp = decision_packet["trade_plan"]
+    signal_row = TradingSignal(
+        symbol_id=sym_row.id,
+        timeframe=canonical_tf,
+        decision=decision_packet["decision"],
+        entry_zone_low=Decimal(str(tp["entry_zone_low"])) if tp["entry_zone_low"] is not None else None,
+        entry_zone_high=Decimal(str(tp["entry_zone_high"])) if tp["entry_zone_high"] is not None else None,
+        stop_loss=Decimal(str(tp["stop_loss"])) if tp["stop_loss"] is not None else None,
+        take_profit_1=Decimal(str(tp["take_profit_1"])) if tp["take_profit_1"] is not None else None,
+        take_profit_2=Decimal(str(tp["take_profit_2"])) if tp["take_profit_2"] is not None else None,
+        risk_reward_ratio=(
+            Decimal(str(tp["risk_reward_ratio"])) if tp["risk_reward_ratio"] is not None else None
+        ),
+        confidence_score=Decimal(str(decision_packet["confidence_assessment"]["score"])),
+        invalidation_criteria=tp["invalidation_criteria"],
+        rationale_json={
+            "pillar_scores": decision_packet["pillar_scores"],
+            "no_trade_reasons": decision_packet["no_trade_reasons"],
+            "ai_report": synthesis_packet["report"],
+        },
+        outcome_status="pending",
+    )
+    db.add(signal_row)
+    db.flush()
+
+    full_bundle = {
+        "analysis_only": True,
+        "symbol": canonical_symbol,
+        "timeframe": canonical_tf,
+        "candle_source": candle_source,
+        "decision": decision_packet,
+        "ai_synthesis": synthesis_packet,
+        "technical": tech_report,
+        "multi_timeframe": mtf_report,
+        "fundamental": fund_report,
+        "sentiment": sent_report,
+        "event_risk": event_risk,
+    }
+
+    history_row = AnalysisHistory(
+        symbol_id=sym_row.id,
+        signal_id=signal_row.id,
+        trigger_source="manual_api",
+        model_used=synthesis_packet["model_used"],
+        full_report_json=full_bundle,
+        data_freshness_json={
+            "candle_source": candle_source,
+            "candle_timestamp_utc": tech_report["candle_timestamp_utc"],
+            "candle_freshness_seconds": freshness_seconds,
+            "evaluated_at_utc": now_utc.isoformat(),
+        },
+    )
+    db.add(history_row)
+    db.commit()
+
+    full_bundle["signal_id"] = signal_row.id
+    full_bundle["history_id"] = history_row.id
+    return full_bundle
+
+
+@router.post("/chat")
+def chat_with_analyst(
+    request: ChatRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Natural-language Forex assistant endpoint backed by Gemini tool calling."""
+    ai_svc = GeminiIntelligenceService()
+    context = dict(request.context_snapshot or {})
+    if request.symbol:
+        try:
+            context["active_symbol"] = normalize_symbol(request.symbol)
+        except ValueError:
+            pass
+
+    try:
+        return ai_svc.answer_natural_language_query(
+            db,
+            user_message=request.message,
+            context_snapshot=context or None,
+        )
+    except Exception as exc:
+        logger.error("Chat endpoint error: %s", exc.__class__.__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"AI assistant temporarily unavailable ({exc.__class__.__name__}).",
+        ) from exc
+
+
+@router.get("/analysis/signals")
+def list_recent_signals(
+    limit: int = Query(default=25, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return recent persisted trading signals for the desktop dashboard & signal log."""
+    stmt = (
+        select(TradingSignal, ForexSymbol.symbol)
+        .join(ForexSymbol, TradingSignal.symbol_id == ForexSymbol.id)
+        .order_by(TradingSignal.created_at_utc.desc())
+        .limit(limit)
+    )
+    rows = db.execute(stmt).all()
+    items = [
+        {
+            "id": sig.id,
+            "symbol": sym,
+            "timeframe": sig.timeframe,
+            "decision": sig.decision,
+            "entry_zone_low": str(sig.entry_zone_low) if sig.entry_zone_low is not None else None,
+            "entry_zone_high": str(sig.entry_zone_high) if sig.entry_zone_high is not None else None,
+            "stop_loss": str(sig.stop_loss) if sig.stop_loss is not None else None,
+            "take_profit_1": str(sig.take_profit_1) if sig.take_profit_1 is not None else None,
+            "take_profit_2": str(sig.take_profit_2) if sig.take_profit_2 is not None else None,
+            "risk_reward_ratio": str(sig.risk_reward_ratio) if sig.risk_reward_ratio is not None else None,
+            "confidence_score": str(sig.confidence_score) if sig.confidence_score is not None else None,
+            "invalidation_criteria": sig.invalidation_criteria,
+            "outcome_status": sig.outcome_status,
+            "created_at_utc": sig.created_at_utc.isoformat(),
+        }
+        for sig, sym in rows
+    ]
+    return {"count": len(items), "signals": items}
