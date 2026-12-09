@@ -20,6 +20,8 @@ from backend.services.normalizer import normalize_symbol, normalize_timeframe
 
 logger = setup_logging()
 
+FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.8-flash")
+
 SYSTEM_GUARDRAIL_PROMPT = """You are the Senior Quantitative Forex AI Analyst inside an ANALYSIS-ONLY desktop application.
 STRICT RULES:
 1. NEVER recommend or imply automatic trade execution. Always treat the user as the sole human decision-maker.
@@ -52,6 +54,14 @@ class GeminiIntelligenceService:
         self.settings = get_settings()
         self.max_retries = max_retries
 
+    def _candidate_models(self) -> list[str]:
+        primary = self.settings.gemini_model.strip()
+        models = [primary] if primary else []
+        for m in FALLBACK_MODELS:
+            if m not in models:
+                models.append(m)
+        return models
+
     def _generate_with_retry(
         self,
         contents: Any,
@@ -60,27 +70,34 @@ class GeminiIntelligenceService:
         client = get_gemini_client()
         last_exc: Exception | None = None
 
-        for attempt in range(1, self.max_retries + 1):
-            try:
-                return client.models.generate_content(
-                    model=self.settings.gemini_model,
-                    contents=contents,
-                    config=config,
-                )
-            except genai_errors.APIError as exc:
-                last_exc = exc
-                if exc.code in TRANSIENT_HTTP_CODES and attempt < self.max_retries:
-                    backoff = 2 ** (attempt - 1)
-                    logger.warning(
-                        "Gemini transient APIError (code=%s) attempt %d/%d; retrying in %ds...",
-                        exc.code,
-                        attempt,
-                        self.max_retries,
-                        backoff,
+        for model_name in self._candidate_models():
+            for attempt in range(1, self.max_retries + 1):
+                try:
+                    return client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
                     )
-                    time.sleep(backoff)
-                    continue
-                raise
+                except genai_errors.APIError as exc:
+                    last_exc = exc
+                    if exc.code == 404:
+                        logger.warning(
+                            "Gemini model '%s' returned 404; trying next fallback model...",
+                            model_name,
+                        )
+                        break
+                    if exc.code in TRANSIENT_HTTP_CODES and attempt < self.max_retries:
+                        backoff = 2 ** (attempt - 1)
+                        logger.warning(
+                            "Gemini transient APIError (code=%s) attempt %d/%d; retrying in %ds...",
+                            exc.code,
+                            attempt,
+                            self.max_retries,
+                            backoff,
+                        )
+                        time.sleep(backoff)
+                        continue
+                    raise
         if last_exc:
             raise last_exc
 
@@ -163,8 +180,9 @@ class GeminiIntelligenceService:
             }
         except Exception as exc:
             logger.warning(
-                "Falling back to deterministic report synthesis due to Gemini error: %s",
+                "Falling back to deterministic report synthesis due to Gemini error: %s (%s)",
                 exc.__class__.__name__,
+                getattr(exc, "message", str(exc)),
             )
             fallback = StructuredTradingReport(
                 symbol=symbol,
@@ -205,7 +223,7 @@ class GeminiIntelligenceService:
             )
             return {
                 "ai_synthesized": False,
-                "fallback_reason": exc.__class__.__name__,
+                "fallback_reason": f"{exc.__class__.__name__}: {getattr(exc, 'message', str(exc))}",
                 "model_used": self.settings.gemini_model,
                 "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                 "report": fallback.model_dump(),
@@ -224,8 +242,8 @@ class GeminiIntelligenceService:
             clean_sym = normalize_symbol(symbol)
             return json.loads(json.dumps(mt5_svc.fetch_live_tick(clean_sym), default=str))
 
-        def run_technical_analysis_tool(symbol: str, timeframe: str = "H1") -> dict[str, Any]:
-            """Run deterministic Python technical analysis on live MT5 OHLC candles for a symbol and timeframe."""
+        def run_technical_analysis_tool(symbol: str, timeframe: str) -> dict[str, Any]:
+            """Run deterministic Python technical analysis on live MT5 OHLC candles for a symbol and timeframe (e.g. H1)."""
             clean_sym = normalize_symbol(symbol)
             clean_tf = normalize_timeframe(timeframe)
             candle_res = mt5_svc.fetch_ohlc_candles(clean_sym, clean_tf, count=120)
@@ -249,12 +267,12 @@ class GeminiIntelligenceService:
             clean_sym = normalize_symbol(symbol)
             return json.loads(json.dumps(sent_engine.analyze_pair(db, clean_sym), default=str))
 
-        def get_economic_event_risks_tool(symbol: str, lookahead_hours: int = 24) -> dict[str, Any]:
-            """Check upcoming high- and medium-impact economic calendar events affecting a Forex pair."""
+        def get_economic_event_risks_tool(symbol: str) -> dict[str, Any]:
+            """Check upcoming 24h high- and medium-impact economic calendar events affecting a Forex pair."""
             clean_sym = normalize_symbol(symbol)
             return json.loads(
                 json.dumps(
-                    cal_svc.get_pair_event_risks(db, clean_sym, lookahead_hours=lookahead_hours),
+                    cal_svc.get_pair_event_risks(db, clean_sym, lookahead_hours=24),
                     default=str,
                 )
             )
@@ -282,19 +300,39 @@ class GeminiIntelligenceService:
                 f"USER_QUESTION:\n{contents}"
             )
 
-        response = self._generate_with_retry(
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_GUARDRAIL_PROMPT,
-                temperature=0.2,
-                tools=tools,
-            ),
-        )
-
-        return {
-            "status": "ok",
-            "analysis_only": True,
-            "model_used": self.settings.gemini_model,
-            "answered_at_utc": datetime.now(timezone.utc).isoformat(),
-            "answer": response.text or "No response generated.",
-        }
+        try:
+            response = self._generate_with_retry(
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_GUARDRAIL_PROMPT,
+                    temperature=0.2,
+                    tools=tools,
+                ),
+            )
+            return {
+                "status": "ok",
+                "analysis_only": True,
+                "model_used": self.settings.gemini_model,
+                "answered_at_utc": datetime.now(timezone.utc).isoformat(),
+                "answer": response.text or "No response generated.",
+            }
+        except Exception as exc:
+            err_detail = f"{exc.__class__.__name__} (code={getattr(exc, 'code', 'n/a')}): {getattr(exc, 'message', str(exc))}"
+            logger.error("Gemini chat generation error: %s", err_detail)
+            # Run deterministic tool inspection for the active symbol so the user still gets verified facts
+            active_sym = (context_snapshot or {}).get("symbol") or (context_snapshot or {}).get("active_symbol") or "EURUSD"
+            fund_data = FundamentalAnalysisEngine().analyze_pair(db, active_sym)
+            sent_data = SentimentAnalysisEngine().analyze_pair(db, active_sym)
+            return {
+                "status": "fallback",
+                "analysis_only": True,
+                "model_used": self.settings.gemini_model,
+                "answered_at_utc": datetime.now(timezone.utc).isoformat(),
+                "answer": (
+                    f"[Deterministic Fallback Ã¢â‚¬â€ {err_detail}]\n\n"
+                    f"Ã¢â‚¬Â¢ Active Pair: {active_sym}\n"
+                    f"Ã¢â‚¬Â¢ Fundamental Outlook: {fund_data['pair_bias']} (score {fund_data['score']}) Ã¢â‚¬â€ {fund_data['analyst_interpretation']}\n"
+                    f"Ã¢â‚¬Â¢ Sentiment Outlook: {sent_data['classification']} (score {sent_data['score']})\n"
+                    f"Ã¢â‚¬Â¢ Tip: Click 'Run Demo Simulation' (or 'Run Live Analysis (MT5)' if MT5 is open) in the top bar to populate full chart & technical levels."
+                ),
+            }

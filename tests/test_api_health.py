@@ -18,7 +18,7 @@ def test_readiness_endpoint(monkeypatch):
         "backend.api.routes_health.check_gemini_health",
         lambda: {
             "status": "connected",
-            "configured_model": "gemini-4-hydrogen",
+            "configured_model": "gemini-3.8-flash",
             "structured_output_verified": True,
             "analysis_only_acknowledged": True,
         },

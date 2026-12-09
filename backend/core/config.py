@@ -37,7 +37,7 @@ class Settings(BaseSettings):
 
     # Google Gemini API
     gemini_api_key: SecretStr = Field(default=SecretStr(""))
-    gemini_model: str = Field(default="gemini-4-hydrogen")
+    gemini_model: str = Field(default="gemini-3.8-flash")
 
     # Security & Webhooks
     webhook_secret: SecretStr = Field(default=SecretStr(""))
