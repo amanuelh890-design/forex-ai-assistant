@@ -306,27 +306,46 @@ class ForexAssistantMainWindow(QMainWindow):
 
 
     def sync_calendar_and_news(self) -> None:
+        if getattr(self, "_sync_in_flight", False):
+            return
+        self._sync_in_flight = True
         self.status_indicator.setText("Syncing calendar & news...")
         self.sync_feeds_btn.setEnabled(False)
         self.sync_feeds_btn.setText("Syncing...")
-        worker = ApiWorker(self.api.sync_feeds)
-        worker.signals.finished.connect(self._on_feeds_synced)
-        worker.signals.error.connect(self._on_feeds_sync_error)
-        self.thread_pool.start(worker)
 
-    def _on_feeds_synced(self, payload: dict[str, Any]) -> None:
+        api_client = self.api
+        result_box: dict[str, Any] = {}
+
+        class _FeedSyncThread(QThread):
+            def run(self) -> None:
+                try:
+                    result_box["payload"] = api_client.sync_feeds()
+                except Exception as exc:
+                    result_box["error"] = str(exc)
+
+        thread = _FeedSyncThread(self)
+        self._sync_thread = thread
+        self._sync_result_box = result_box
+        thread.finished.connect(self._on_sync_thread_finished)
+        thread.start()
+
+    def _on_sync_thread_finished(self) -> None:
+        self._sync_in_flight = False
         self.sync_feeds_btn.setEnabled(True)
         self.sync_feeds_btn.setText("Sync Calendar & News")
+        box = getattr(self, "_sync_result_box", {})
+        if "error" in box:
+            self.status_indicator.setText(f"Feed sync failed: {box['error'][:60]}")
+            return
+        payload = box.get("payload") or {}
         cal = payload.get("calendar") or {}
         news = payload.get("news") or {}
         cal_total = cal.get("total_fetched", 0)
         news_ins = news.get("inserted", 0)
         self.status_indicator.setText(f"Synced {cal_total} events, +{news_ins} headlines")
-
-    def _on_feeds_sync_error(self, err: str) -> None:
-        self.sync_feeds_btn.setEnabled(True)
-        self.sync_feeds_btn.setText("Sync Calendar & News")
-        self.status_indicator.setText("Feed sync failed")
+        # Automatically re-run live analysis for the active pair so the calendar table populates immediately
+        if hasattr(self, "run_live_analysis"):
+            self.run_live_analysis()
 
     def refresh_signals(self) -> None:
         worker = ApiWorker(self.api.list_signals, limit=50)

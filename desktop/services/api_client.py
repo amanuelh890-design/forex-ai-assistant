@@ -95,7 +95,7 @@ class ApiWorker(QRunnable):
             self.signals.error.emit(str(exc))
 
     def sync_feeds(self) -> dict[str, Any]:
-        with httpx.Client(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
+        with httpx.Client(timeout=httpx.Timeout(25.0, connect=5.0)) as client:
             resp = client.post(f"{self.base_url}/api/v1/analysis/sync-feeds")
             resp.raise_for_status()
             return resp.json()
