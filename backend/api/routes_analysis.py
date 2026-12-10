@@ -419,6 +419,10 @@ def sync_calendar_and_news(db: Session = Depends(get_db)) -> dict[str, Any]:
     from backend.services.calendar_sync_service import CalendarSyncService
     from backend.services.news_ingestion_service import NewsIngestionService
 
-    cal_res = CalendarSyncService().sync_weekly_calendar(db)
+    try:
+        cal_res = CalendarSyncService().sync_weekly_calendar(db)
+    except Exception as exc:
+        db.rollback()
+        cal_res = {"inserted": 0, "updated": 0, "total_fetched": 0, "error": exc.__class__.__name__}
     news_res = NewsIngestionService().sync_rss_feeds(db)
     return {"calendar": cal_res, "news": news_res}
