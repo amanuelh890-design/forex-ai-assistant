@@ -397,3 +397,28 @@ def list_recent_signals(
         for sig, sym in rows
     ]
     return {"count": len(items), "signals": items}
+
+@router.post("/analysis/sync-news")
+def sync_financial_news(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Fetch latest FX headlines from public RSS feeds into Neon PostgreSQL."""
+    from backend.services.news_ingestion_service import NewsIngestionService
+
+    return NewsIngestionService().sync_rss_feeds(db)
+
+@router.post("/analysis/sync-calendar")
+def sync_economic_calendar(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Sync the current week's FX macroeconomic events into Neon PostgreSQL."""
+    from backend.services.calendar_sync_service import CalendarSyncService
+
+    return CalendarSyncService().sync_weekly_calendar(db)
+
+
+@router.post("/analysis/sync-feeds")
+def sync_calendar_and_news(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Sync weekly economic calendar events and FX news headlines into Neon PostgreSQL."""
+    from backend.services.calendar_sync_service import CalendarSyncService
+    from backend.services.news_ingestion_service import NewsIngestionService
+
+    cal_res = CalendarSyncService().sync_weekly_calendar(db)
+    news_res = NewsIngestionService().sync_rss_feeds(db)
+    return {"calendar": cal_res, "news": news_res}
