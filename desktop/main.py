@@ -201,6 +201,11 @@ class ForexAssistantMainWindow(QMainWindow):
             "Economic Calendar & Event Risk Monitor",
             "Upcoming High-, Medium-, and Low-Impact Macroeconomic Releases",
         )
+        self.sync_feeds_btn = QPushButton("Sync Calendar & News")
+        self.sync_feeds_btn.setObjectName("PrimaryButton")
+        self.sync_feeds_btn.clicked.connect(self.sync_calendar_and_news)
+        if self.calendar_view.layout() is not None:
+            self.calendar_view.layout().insertWidget(1, self.sync_feeds_btn)
         self.signals_view = SignalsHistoryView(on_refresh=self.refresh_signals)
         self.chat_view = AiChatView(on_send_query=self.send_chat_query)
         self.integrations_view = IntegrationsGuardrailsView(on_refresh=self.refresh_integrations)
@@ -298,6 +303,30 @@ class ForexAssistantMainWindow(QMainWindow):
             "Analysis Notice",
             f"{err_msg}\n\nTip: If MetaTrader 5 terminal is not currently open, click 'Run Demo Simulation' to test the full pipeline.",
         )
+
+
+    def sync_calendar_and_news(self) -> None:
+        self.status_indicator.setText("Syncing calendar & news...")
+        self.sync_feeds_btn.setEnabled(False)
+        self.sync_feeds_btn.setText("Syncing...")
+        worker = ApiWorker(self.api.sync_feeds)
+        worker.signals.finished.connect(self._on_feeds_synced)
+        worker.signals.error.connect(self._on_feeds_sync_error)
+        self.thread_pool.start(worker)
+
+    def _on_feeds_synced(self, payload: dict[str, Any]) -> None:
+        self.sync_feeds_btn.setEnabled(True)
+        self.sync_feeds_btn.setText("Sync Calendar & News")
+        cal = payload.get("calendar") or {}
+        news = payload.get("news") or {}
+        cal_total = cal.get("total_fetched", 0)
+        news_ins = news.get("inserted", 0)
+        self.status_indicator.setText(f"Synced {cal_total} events, +{news_ins} headlines")
+
+    def _on_feeds_sync_error(self, err: str) -> None:
+        self.sync_feeds_btn.setEnabled(True)
+        self.sync_feeds_btn.setText("Sync Calendar & News")
+        self.status_indicator.setText("Feed sync failed")
 
     def refresh_signals(self) -> None:
         worker = ApiWorker(self.api.list_signals, limit=50)
