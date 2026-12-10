@@ -349,11 +349,12 @@ class IntegrationsGuardrailsView(QWidget):
 
         status_card, s_layout = _make_card("Connected Data Integrations & Cloud Infrastructure")
         top_row = QHBoxLayout()
-        refresh_btn = QPushButton("Check All Connections")
-        refresh_btn.setObjectName("PrimaryButton")
-        refresh_btn.clicked.connect(on_refresh)
+        self.refresh_btn = QPushButton("Check All Connections")
+        self.refresh_btn.setObjectName("PrimaryButton")
+        self.refresh_btn.clicked.connect(self._handle_refresh)
+        self._on_refresh = on_refresh
         top_row.addStretch()
-        top_row.addWidget(refresh_btn)
+        top_row.addWidget(self.refresh_btn)
         s_layout.addLayout(top_row)
 
         self.status_box = QTextEdit()
@@ -362,5 +363,12 @@ class IntegrationsGuardrailsView(QWidget):
         s_layout.addWidget(self.status_box, stretch=1)
         layout.addWidget(status_card, stretch=1)
 
+    def _handle_refresh(self) -> None:
+        self.refresh_btn.setEnabled(False)
+        self.refresh_btn.setText("Checking...")
+        self._on_refresh()
+
     def set_status_payload(self, payload: dict[str, Any]) -> None:
+        self.refresh_btn.setEnabled(True)
+        self.refresh_btn.setText("Check All Connections")
         self.status_box.setPlainText(json.dumps(payload, indent=2, default=str))

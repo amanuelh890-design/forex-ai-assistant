@@ -307,9 +307,20 @@ class ForexAssistantMainWindow(QMainWindow):
         self.thread_pool.start(worker)
 
     def refresh_integrations(self) -> None:
+        self.status_indicator.setText("Checking connections...")
         worker = ApiWorker(self.api.get_integrations_status)
-        worker.signals.finished.connect(self.integrations_view.set_status_payload)
+        worker.signals.finished.connect(self._on_integrations_checked)
+        worker.signals.error.connect(self._on_integrations_error)
         self.thread_pool.start(worker)
+
+    def _on_integrations_checked(self, payload: dict[str, Any]) -> None:
+        self.integrations_view.set_status_payload(payload)
+        ts = str(payload.get("timestamp_utc", ""))[11:19]
+        self.status_indicator.setText(f"Connections verified ({ts} UTC)")
+
+    def _on_integrations_error(self, err: str) -> None:
+        self.integrations_view.set_status_payload({"error": err})
+        self.status_indicator.setText("Connection check failed")
 
     def send_chat_query(self, message: str) -> None:
         symbol = self.symbol_combo.currentText().strip().upper() or "EURUSD"
