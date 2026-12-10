@@ -1,9 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
-import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import hashlib
 from typing import Any
+import xml.etree.ElementTree as ET
 
 import httpx
 from sqlalchemy import select
@@ -50,19 +50,21 @@ def _fetch_single_feed(source_name: str, url: str, max_per_feed: int) -> tuple[s
             pub_raw = (item.findtext("pubDate") or "").strip()
             if not title:
                 continue
-            ext_hash = hashlib.sha256(f"{source_name}:{link or title}".encode("utf-8")).hexdigest()[:48]
+            final_url = (link or f"urn:fx:{source_name}:{title}")[:500]
+            url_hash = hashlib.sha256(final_url.encode("utf-8")).hexdigest()[:64]
             try:
                 pub_dt = parsedate_to_datetime(pub_raw).astimezone(timezone.utc) if pub_raw else datetime.now(timezone.utc)
             except Exception:
                 pub_dt = datetime.now(timezone.utc)
+            currencies = _extract_currencies(f"{title} {summary}")
             parsed.append(
                 {
-                    "external_id": ext_hash,
                     "source": source_name,
-                    "title": title[:500],
+                    "url_hash": url_hash,
+                    "url": final_url,
+                    "headline": title[:500],
                     "summary": summary or None,
-                    "url": link[:500] if link else None,
-                    "currencies_json": _extract_currencies(f"{title} {summary}"),
+                    "currencies_mentioned": currencies,
                     "published_at_utc": pub_dt,
                 }
             )
@@ -72,7 +74,7 @@ def _fetch_single_feed(source_name: str, url: str, max_per_feed: int) -> tuple[s
 
 
 class NewsIngestionService:
-    """Fetches public FX RSS headlines concurrently and bulk-inserts into Neon PostgreSQL."""
+    """Fetches public FX RSS headlines concurrently and bulk-inserts into news_articles."""
 
     def sync_rss_feeds(self, db: Session, max_per_feed: int = 20) -> dict[str, Any]:
         errors: list[str] = []
@@ -92,18 +94,18 @@ class NewsIngestionService:
         if not candidates:
             return {"inserted": 0, "errors": errors}
 
-        ext_ids = [c["external_id"] for c in candidates]
-        existing_ids = set(
-            db.execute(select(NewsArticle.external_id).where(NewsArticle.external_id.in_(ext_ids))).scalars()
+        hashes = [c["url_hash"] for c in candidates]
+        existing_hashes = set(
+            db.execute(select(NewsArticle.url_hash).where(NewsArticle.url_hash.in_(hashes))).scalars()
         )
 
         inserted = 0
         seen: set[str] = set()
         for c in candidates:
-            eid = c["external_id"]
-            if eid in existing_ids or eid in seen:
+            h = c["url_hash"]
+            if h in existing_hashes or h in seen:
                 continue
-            seen.add(eid)
+            seen.add(h)
             db.add(NewsArticle(**c))
             inserted += 1
 
