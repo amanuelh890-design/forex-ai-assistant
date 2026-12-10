@@ -328,6 +328,14 @@ class ForexAssistantMainWindow(QMainWindow):
         self._sync_result_box = result_box
         thread.finished.connect(self._on_sync_thread_finished)
         thread.start()
+        QTimer.singleShot(20000, self._on_sync_watchdog_timeout)
+
+    def _on_sync_watchdog_timeout(self) -> None:
+        if getattr(self, "_sync_in_flight", False):
+            self._sync_in_flight = False
+            self.sync_feeds_btn.setEnabled(True)
+            self.sync_feeds_btn.setText("Sync Calendar & News")
+            self.status_indicator.setText("Sync timed out (20s) - using cached DB events")
 
     def _on_sync_thread_finished(self) -> None:
         self._sync_in_flight = False
