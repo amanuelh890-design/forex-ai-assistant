@@ -319,6 +319,7 @@ class ForexAssistantMainWindow(QMainWindow):
                 "symbol": self.latest_bundle.get("symbol"),
                 "timeframe": self.latest_bundle.get("timeframe"),
                 "decision": self.latest_bundle.get("decision"),
+                "technical": self.latest_bundle.get("technical"),
             }
         self.chat_view.send_btn.setEnabled(False)
         worker = ApiWorker(

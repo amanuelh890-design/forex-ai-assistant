@@ -317,22 +317,59 @@ class GeminiIntelligenceService:
                 "answer": response.text or "No response generated.",
             }
         except Exception as exc:
-            err_detail = f"{exc.__class__.__name__} (code={getattr(exc, 'code', 'n/a')}): {getattr(exc, 'message', str(exc))}"
-            logger.error("Gemini chat generation error: %s", err_detail)
-            # Run deterministic tool inspection for the active symbol so the user still gets verified facts
-            active_sym = (context_snapshot or {}).get("symbol") or (context_snapshot or {}).get("active_symbol") or "EURUSD"
+            err_code = getattr(exc, "code", "n/a")
+            err_detail = f"{exc.__class__.__name__} (code={err_code})"
+            logger.error("Gemini chat generation error: %s - %s", err_detail, getattr(exc, "message", str(exc)))
+
+            ctx = context_snapshot or {}
+            active_sym = ctx.get("symbol") or ctx.get("active_symbol") or "EURUSD"
+            active_tf = ctx.get("timeframe") or "M15"
             fund_data = FundamentalAnalysisEngine().analyze_pair(db, active_sym)
             sent_data = SentimentAnalysisEngine().analyze_pair(db, active_sym)
+
+            lines = [
+                f"[Deterministic Analysis Mode - Gemini Quota/Offline ({err_detail})]",
+                f"* Active Pair & Timeframe: {active_sym} ({active_tf})",
+            ]
+
+            decision = ctx.get("decision") or {}
+            if decision:
+                tp = decision.get("trade_plan") or {}
+                lines.append(
+                    f"* Decision: {decision.get('decision')} (Composite Score: {decision.get('composite_score')})"
+                )
+                if tp.get("entry_zone_low") is not None:
+                    lines.append(
+                        f"* Trade Plan: Entry {tp.get('entry_zone_low')} - {tp.get('entry_zone_high')} | "
+                        f"SL {tp.get('stop_loss')} | TP1 {tp.get('take_profit_1')} | TP2 {tp.get('take_profit_2')} | "
+                        f"R:R 1:{tp.get('risk_reward_ratio')}"
+                    )
+
+            tech = ctx.get("technical") or {}
+            if tech:
+                ind = tech.get("indicators") or {}
+                ms = tech.get("market_structure") or {}
+                lines.append(
+                    f"* Technical Analysis: Trend={tech.get('trend_direction')} (Score: {tech.get('score')}), "
+                    f"Structure={ms.get('structure_bias')}, Close={ind.get('last_close')}, "
+                    f"EMA20={ind.get('ema_20')}, EMA50={ind.get('ema_50')}, RSI14={ind.get('rsi_14')}, ATR14={ind.get('atr_14')}"
+                )
+            else:
+                lines.append(
+                    "* Technical Analysis: Click 'Run Live Analysis (MT5)' first so active indicators are loaded into chat context."
+                )
+
+            lines.append(
+                f"* Fundamental Outlook: {fund_data['pair_bias']} (Score: {fund_data['score']}) - {fund_data['analyst_interpretation']}"
+            )
+            lines.append(
+                f"* Sentiment Outlook: {sent_data['classification']} (Score: {sent_data['score']})"
+            )
+
             return {
                 "status": "fallback",
                 "analysis_only": True,
                 "model_used": self.settings.gemini_model,
                 "answered_at_utc": datetime.now(timezone.utc).isoformat(),
-                "answer": (
-                    f"[Deterministic Fallback Ã¢â‚¬â€ {err_detail}]\n\n"
-                    f"Ã¢â‚¬Â¢ Active Pair: {active_sym}\n"
-                    f"Ã¢â‚¬Â¢ Fundamental Outlook: {fund_data['pair_bias']} (score {fund_data['score']}) Ã¢â‚¬â€ {fund_data['analyst_interpretation']}\n"
-                    f"Ã¢â‚¬Â¢ Sentiment Outlook: {sent_data['classification']} (score {sent_data['score']})\n"
-                    f"Ã¢â‚¬Â¢ Tip: Click 'Run Demo Simulation' (or 'Run Live Analysis (MT5)' if MT5 is open) in the top bar to populate full chart & technical levels."
-                ),
+                "answer": "\n".join(lines),
             }
