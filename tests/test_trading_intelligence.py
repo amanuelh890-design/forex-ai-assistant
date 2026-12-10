@@ -34,7 +34,7 @@ def test_trading_intelligence_generates_valid_buy_plan():
     assert tp["stop_loss"] < tp["entry_zone_low"]
     assert tp["take_profit_1"] > tp["entry_zone_high"]
     assert tp["take_profit_2"] > tp["take_profit_1"]
-    assert tp["risk_reward_ratio"] >= 1.5
+    assert tp["risk_reward_ratio"] >= 2.0
 
 
 def test_trading_intelligence_enforces_no_trade_on_event_risk_or_conflict():

@@ -18,7 +18,7 @@ class TradingIntelligenceEngine:
 
     def __init__(
         self,
-        min_risk_reward: float = 1.5,
+        min_risk_reward: float = 2.0,
         min_mtf_agreement_pct: float = 50.0,
         max_candle_age_seconds: float = 14400.0,
     ) -> None:
@@ -60,8 +60,8 @@ class TradingIntelligenceEngine:
             stop_loss = max(min_sl, min(max_sl, structural_sl))
 
             risk = max(entry_mid - stop_loss, 1e-6)
-            tp1 = entry_mid + 1.8 * risk
-            tp2 = entry_mid + 3.0 * risk
+            tp1 = entry_mid + 2.0 * risk
+            tp2 = entry_mid + 3.5 * risk
             invalidation = (
                 f"Invalidated on a confirmed candle close below {round(stop_loss, digits)} "
                 f"(below protected swing low / bullish order block)."
@@ -83,8 +83,8 @@ class TradingIntelligenceEngine:
             stop_loss = min(max_sl, max(min_sl, structural_sl))
 
             risk = max(stop_loss - entry_mid, 1e-6)
-            tp1 = entry_mid - 1.8 * risk
-            tp2 = entry_mid - 3.0 * risk
+            tp1 = entry_mid - 2.0 * risk
+            tp2 = entry_mid - 3.5 * risk
             invalidation = (
                 f"Invalidated on a confirmed candle close above {round(stop_loss, digits)} "
                 f"(above protected swing high / bearish order block)."
