@@ -293,7 +293,7 @@ def run_full_pair_analysis(
                 "close": str(c["close"]),
                 "tick_volume": int(c.get("tick_volume", 0)),
             }
-            for c in candles[-150:]
+            for c in candles[-1000:]
         ],
         "decision": decision_packet,
         "ai_synthesis": synthesis_packet,
@@ -321,7 +321,7 @@ def run_full_pair_analysis(
                 "close": str(c["close"]),
                 "tick_volume": int(c.get("tick_volume", 0)),
             }
-            for c in candles[-150:]
+            for c in candles[-1000:]
         ],
             "candle_timestamp_utc": tech_report["candle_timestamp_utc"],
             "candle_freshness_seconds": freshness_seconds,

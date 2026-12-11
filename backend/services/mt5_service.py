@@ -123,7 +123,7 @@ class MT5ReadOnlyService:
         self,
         symbol: str,
         timeframe: str,
-        count: int = 200,
+        count: int = 1000,
     ) -> dict[str, Any]:
         """Retrieve historical OHLC candles from MT5 for the specified timeframe."""
         canonical = normalize_symbol(symbol)
