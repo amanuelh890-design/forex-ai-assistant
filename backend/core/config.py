@@ -55,6 +55,17 @@ class Settings(BaseSettings):
     )
     economic_calendar_api_key: SecretStr = Field(default=SecretStr(""))
 
+
+    # Email Alerts (SMTP - Analysis-Only Signal Notifications)
+    email_alerts_enabled: bool = Field(default=False)
+    smtp_host: str = Field(default="smtp.gmail.com")
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = Field(default="")
+    smtp_password: SecretStr = Field(default=SecretStr(""))
+    smtp_use_tls: bool = Field(default=True)
+    alert_email_to: str = Field(default="")
+    alert_email_from: str = Field(default="")
+
     @field_validator("enable_auto_trading")
     @classmethod
     def forbid_auto_trading(cls, value: bool) -> bool:

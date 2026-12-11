@@ -222,7 +222,10 @@ class ForexAssistantMainWindow(QMainWindow):
             on_update_outcome=self.update_signal_outcome,
         )
         self.chat_view = AiChatView(on_send_query=self.send_chat_query)
-        self.integrations_view = IntegrationsGuardrailsView(on_refresh=self.refresh_integrations)
+        self.integrations_view = IntegrationsGuardrailsView(
+            on_refresh=self.refresh_integrations,
+            on_test_email=self.trigger_test_email_alert,
+        )
 
         views = [
             ("Market & Chart", self.overview_view),
@@ -431,6 +434,23 @@ class ForexAssistantMainWindow(QMainWindow):
     def _on_risk_calc_error(self, err: str) -> None:
         self.risk_view.set_error(err)
         self.status_indicator.setText("Position Size calculation failed")
+
+    def trigger_test_email_alert(self) -> None:
+        self.status_indicator.setText("Sending test alert email...")
+        worker = ApiWorker(self.api.send_test_alert_email)
+        worker.signals.finished.connect(self._on_test_email_done)
+        worker.signals.error.connect(self._on_test_email_error)
+        self.thread_pool.start(worker)
+
+    def _on_test_email_done(self, payload: dict[str, Any]) -> None:
+        status_str = str(payload.get("status", "unknown")).upper()
+        detail = payload.get("detail") or payload.get("subject") or ""
+        self.integrations_view.set_test_email_result(f"Status: {status_str} | {detail}")
+        self.status_indicator.setText(f"Test Email: {status_str}")
+
+    def _on_test_email_error(self, err: str) -> None:
+        self.integrations_view.set_test_email_result(f"ERROR: {err}")
+        self.status_indicator.setText("Test Email Failed")
 
     def refresh_signals(self) -> None:
         self.refresh_performance()

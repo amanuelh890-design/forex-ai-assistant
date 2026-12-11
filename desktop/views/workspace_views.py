@@ -401,7 +401,12 @@ class AiChatView(QWidget):
 class IntegrationsGuardrailsView(QWidget):
     """System health, data provider status, and read-only safety verification view."""
 
-    def __init__(self, on_refresh: Callable[[], None], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        on_refresh: Callable[[], None],
+        on_test_email: Callable[[], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -424,7 +429,15 @@ class IntegrationsGuardrailsView(QWidget):
         self.refresh_btn.setObjectName("PrimaryButton")
         self.refresh_btn.clicked.connect(self._handle_refresh)
         self._on_refresh = on_refresh
+        self._on_test_email = on_test_email
+        self.test_email_btn = QPushButton("Send Test Alert Email")
+        self.test_email_btn.setStyleSheet(
+            f"background-color: {COLORS['bg_input']}; color: {COLORS['text_primary']}; "
+            f"border: 1px solid {COLORS['border']}; border-radius: 6px; padding: 8px 12px; font-weight: 600;"
+        )
+        self.test_email_btn.clicked.connect(self._handle_test_email)
         top_row.addStretch()
+        top_row.addWidget(self.test_email_btn)
         top_row.addWidget(self.refresh_btn)
         s_layout.addLayout(top_row)
 
@@ -433,6 +446,17 @@ class IntegrationsGuardrailsView(QWidget):
         self.status_box.setStyleSheet("font-family: 'Consolas', monospace; font-size: 12px;")
         s_layout.addWidget(self.status_box, stretch=1)
         layout.addWidget(status_card, stretch=1)
+
+    def _handle_test_email(self) -> None:
+        if self._on_test_email is not None:
+            self.test_email_btn.setEnabled(False)
+            self.test_email_btn.setText("Sending Test Email...")
+            self._on_test_email()
+
+    def set_test_email_result(self, text: str) -> None:
+        self.test_email_btn.setEnabled(True)
+        self.test_email_btn.setText("Send Test Alert Email")
+        self.status_box.append(f"\n--- Email Alert Test ---\n{text}")
 
     def _handle_refresh(self) -> None:
         self.refresh_btn.setEnabled(False)

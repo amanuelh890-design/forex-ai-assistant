@@ -141,6 +141,14 @@ class BackendApiClient:
                 raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
             return resp.json()
 
+    def send_test_alert_email(self) -> dict[str, Any]:
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(f"{self.base_url}/api/v1/analysis/alerts/test")
+            if resp.status_code >= 400:
+                detail = resp.json().get("detail", resp.text)
+                raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
+            return resp.json()
+
 class WorkerSignals(QObject):
     finished = Signal(object)
     error = Signal(str)

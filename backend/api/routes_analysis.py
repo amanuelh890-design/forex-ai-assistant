@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
+from backend.services.email_alert_service import EmailAlertService
 from backend.core.logging_config import setup_logging
 from backend.db.models import (
     AnalysisHistory,
@@ -591,10 +592,14 @@ def scan_watchlist_pairs(
     results.sort(key=lambda r: (r["institutional_qualified"], r["confidence_score"]), reverse=True)
     qualified_count = sum(1 for r in results if r["institutional_qualified"])
 
+    qualified_items = [r for r in results if r["institutional_qualified"]]
+    email_alert = EmailAlertService(settings).send_watchlist_alert(canonical_tf, qualified_items)
+
     return {
         "analysis_only": True,
         "timeframe": canonical_tf,
         "min_trade_confidence": settings.min_trade_confidence,
+        "email_alert": email_alert,
         "scanned_count": len(results),
         "qualified_count": qualified_count,
         "results": results,
@@ -721,3 +726,21 @@ def compute_position_size(request: PositionSizeRequest) -> dict[str, Any]:
             status_code=422,
             detail=str(exc),
         ) from exc
+
+
+@router.get("/analysis/alerts/status")
+def get_email_alert_status() -> dict[str, Any]:
+    """Return non-secret SMTP email alert configuration status."""
+    return EmailAlertService(get_settings()).get_status()
+
+
+@router.post("/analysis/alerts/test")
+def send_test_email_alert() -> dict[str, Any]:
+    """Send a test email alert to verify SMTP settings."""
+    result = EmailAlertService(get_settings()).send_test_alert()
+    if result.get("status") == "error":
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=result.get("detail", "SMTP delivery error."),
+        )
+    return result
