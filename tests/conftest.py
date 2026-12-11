@@ -19,7 +19,7 @@ os.environ["DATABASE_URL_POOLED"] = _SQLITE_URL
 def _register_sqlite_pg_compat(dbapi_connection, _connection_record) -> None:
     """Provide PostgreSQL-compatible version() function when pytest runs against SQLite."""
     if isinstance(dbapi_connection, sqlite3.Connection):
-        dbapi_connection.create_function("version", 0, lambda: "SQLite 3 (pytest-isolated)")
+        dbapi_connection.create_function("version", 0, lambda: "PostgreSQL 16 (SQLite pytest-isolated)")
 
 
 def _clear_all_caches() -> None:
