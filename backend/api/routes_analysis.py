@@ -691,3 +691,33 @@ def get_signal_performance_summary(
         "expectancy_r": expectancy_r,
         "avg_risk_reward": avg_rr,
     }
+
+
+class PositionSizeRequest(BaseModel):
+    symbol: str = Field(..., min_length=3, max_length=20, examples=["EURUSD"])
+    account_balance: float = Field(..., gt=0, examples=[10000.0])
+    risk_percent: float = Field(default=1.0, ge=0.05, le=10.0, examples=[1.0])
+    entry_price: float = Field(..., gt=0, examples=[1.0850])
+    stop_loss: float = Field(..., gt=0, examples=[1.0810])
+    take_profit: float | None = Field(default=None, gt=0, examples=[1.0930])
+
+
+@router.post("/analysis/position-size")
+def compute_position_size(request: PositionSizeRequest) -> dict[str, Any]:
+    """Deterministically calculate institutional lot size, pip risk, and projected reward."""
+    from backend.engines.risk_calculator import calculate_position_size
+
+    try:
+        return calculate_position_size(
+            symbol=request.symbol,
+            account_balance=request.account_balance,
+            risk_percent=request.risk_percent,
+            entry_price=request.entry_price,
+            stop_loss=request.stop_loss,
+            take_profit=request.take_profit,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc

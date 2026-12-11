@@ -28,6 +28,7 @@ from desktop.views.workspace_views import (
     JsonSectionView,
     OverviewChartView,
     SignalsHistoryView,
+    RiskCalculatorView,
     WatchlistScannerView,
 )
 
@@ -208,6 +209,10 @@ class ForexAssistantMainWindow(QMainWindow):
         self.sync_feeds_btn.setMaximumWidth(210)
         if self.calendar_view.layout() is not None:
             self.calendar_view.layout().insertWidget(1, self.sync_feeds_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self.risk_view = RiskCalculatorView(
+            on_calculate=self.trigger_position_size_calc,
+            on_autofill=self.autofill_risk_calculator,
+        )
         self.watchlist_view = WatchlistScannerView(
             on_scan=self.trigger_watchlist_scan,
             on_open_symbol=self._open_symbol_from_watchlist,
@@ -222,6 +227,7 @@ class ForexAssistantMainWindow(QMainWindow):
         views = [
             ("Market & Chart", self.overview_view),
             ("Watchlist Scanner", self.watchlist_view),
+            ("Risk Calculator", self.risk_view),
             ("Technical & SMC", self.technical_view),
             ("Fundamental & Macro", self.fundamental_view),
             ("Sentiment", self.sentiment_view),
@@ -387,6 +393,44 @@ class ForexAssistantMainWindow(QMainWindow):
         )
         self.refresh_signals()
         self.refresh_performance()
+
+    def autofill_risk_calculator(self) -> None:
+        if not self.latest_bundle:
+            self.status_indicator.setText("Run an analysis first to auto-fill Risk Calculator.")
+            return
+        plan = self.latest_bundle.get("decision", {}).get("trade_plan", {})
+        e_low = plan.get("entry_zone_low")
+        e_high = plan.get("entry_zone_high")
+        sl = plan.get("stop_loss")
+        tp1 = plan.get("take_profit_1")
+        if e_low is None or e_high is None or sl is None:
+            self.status_indicator.setText("Active analysis has no actionable trade plan (NO TRADE).")
+            return
+        entry_mid = (float(e_low) + float(e_high)) / 2.0
+        self.risk_view.apply_autofill(
+            symbol=str(self.latest_bundle.get("symbol", "EURUSD")),
+            entry=entry_mid,
+            sl=float(sl),
+            tp=float(tp1) if tp1 is not None else None,
+        )
+        self.status_indicator.setText("Risk Calculator auto-filled from active trade plan.")
+
+    def trigger_position_size_calc(self, params: dict[str, Any]) -> None:
+        self.status_indicator.setText(f"Calculating position size for {params['symbol']}...")
+        worker = ApiWorker(self.api.calculate_position_size, **params)
+        worker.signals.finished.connect(self._on_risk_calc_done)
+        worker.signals.error.connect(self._on_risk_calc_error)
+        self.thread_pool.start(worker)
+
+    def _on_risk_calc_done(self, payload: dict[str, Any]) -> None:
+        self.risk_view.set_result(payload)
+        self.status_indicator.setText(
+            f"Position Size: {payload['recommended_lots']:.2f} lots ({payload['symbol']})"
+        )
+
+    def _on_risk_calc_error(self, err: str) -> None:
+        self.risk_view.set_error(err)
+        self.status_indicator.setText("Position Size calculation failed")
 
     def refresh_signals(self) -> None:
         self.refresh_performance()

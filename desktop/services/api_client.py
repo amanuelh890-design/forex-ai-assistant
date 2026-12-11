@@ -116,6 +116,31 @@ class BackendApiClient:
             resp.raise_for_status()
             return resp.json()
 
+    def calculate_position_size(
+        self,
+        symbol: str,
+        account_balance: float,
+        risk_percent: float,
+        entry_price: float,
+        stop_loss: float,
+        take_profit: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "symbol": symbol,
+            "account_balance": account_balance,
+            "risk_percent": risk_percent,
+            "entry_price": entry_price,
+            "stop_loss": stop_loss,
+        }
+        if take_profit is not None and take_profit > 0:
+            payload["take_profit"] = take_profit
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(f"{self.base_url}/api/v1/analysis/position-size", json=payload)
+            if resp.status_code >= 400:
+                detail = resp.json().get("detail", resp.text)
+                raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
+            return resp.json()
+
 class WorkerSignals(QObject):
     finished = Signal(object)
     error = Signal(str)

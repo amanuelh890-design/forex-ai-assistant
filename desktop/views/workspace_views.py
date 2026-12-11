@@ -6,6 +6,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
+    QDoubleSpinBox,
+    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -572,3 +574,133 @@ class WatchlistScannerView(QWidget):
         sym_item = self.table.item(row, 0)
         if sym_item and sym_item.text():
             self._on_open_symbol(sym_item.text().strip())
+
+
+class RiskCalculatorView(QWidget):
+    """Deterministic institutional Position Size & Risk Calculator."""
+
+    def __init__(
+        self,
+        on_calculate: Callable[[dict[str, Any]], None],
+        on_autofill: Callable[[], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._on_calculate = on_calculate
+        self._on_autofill = on_autofill
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+
+        card, c_layout = _make_card("Institutional Position Size & Risk Calculator (Analysis-Only)")
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        self.symbol_input = QLineEdit("EURUSD")
+        self.balance_input = QDoubleSpinBox()
+        self.balance_input.setRange(10.0, 100_000_000.0)
+        self.balance_input.setDecimals(2)
+        self.balance_input.setValue(10000.0)
+        self.balance_input.setPrefix("$ ")
+
+        self.risk_pct_input = QDoubleSpinBox()
+        self.risk_pct_input.setRange(0.05, 10.0)
+        self.risk_pct_input.setSingleStep(0.25)
+        self.risk_pct_input.setDecimals(2)
+        self.risk_pct_input.setValue(1.0)
+        self.risk_pct_input.setSuffix(" %")
+
+        self.entry_input = QDoubleSpinBox()
+        self.entry_input.setRange(0.00001, 1_000_000.0)
+        self.entry_input.setDecimals(5)
+        self.entry_input.setValue(1.08500)
+
+        self.sl_input = QDoubleSpinBox()
+        self.sl_input.setRange(0.00001, 1_000_000.0)
+        self.sl_input.setDecimals(5)
+        self.sl_input.setValue(1.08100)
+
+        self.tp_input = QDoubleSpinBox()
+        self.tp_input.setRange(0.0, 1_000_000.0)
+        self.tp_input.setDecimals(5)
+        self.tp_input.setValue(1.09300)
+
+        form.addRow("Symbol:", self.symbol_input)
+        form.addRow("Account Balance (USD):", self.balance_input)
+        form.addRow("Risk per Trade (%):", self.risk_pct_input)
+        form.addRow("Entry Price:", self.entry_input)
+        form.addRow("Stop Loss:", self.sl_input)
+        form.addRow("Take Profit (optional):", self.tp_input)
+        c_layout.addLayout(form)
+
+        btn_row = QHBoxLayout()
+        self.autofill_btn = QPushButton("Auto-Fill from Active Analysis")
+        self.autofill_btn.setStyleSheet(
+            f"background-color: {COLORS['bg_input']}; color: {COLORS['text_primary']}; "
+            f"border: 1px solid {COLORS['border']}; border-radius: 6px; padding: 8px 12px; font-weight: 600;"
+        )
+        self.autofill_btn.clicked.connect(self._on_autofill)
+
+        self.calc_btn = QPushButton("Calculate Position Size")
+        self.calc_btn.setObjectName("PrimaryButton")
+        self.calc_btn.clicked.connect(self._handle_calculate)
+
+        btn_row.addWidget(self.autofill_btn)
+        btn_row.addWidget(self.calc_btn)
+        btn_row.addStretch()
+        c_layout.addLayout(btn_row)
+        layout.addWidget(card)
+
+        res_card, r_layout = _make_card("Calculated Position Sizing Output")
+        self.result_box = QTextEdit()
+        self.result_box.setReadOnly(True)
+        self.result_box.setStyleSheet("font-family: 'Consolas', monospace; font-size: 13px;")
+        self.result_box.setPlainText("Enter parameters or click 'Auto-Fill from Active Analysis', then calculate.")
+        r_layout.addWidget(self.result_box, stretch=1)
+        layout.addWidget(res_card, stretch=1)
+
+    def apply_autofill(self, symbol: str, entry: float, sl: float, tp: float | None = None) -> None:
+        self.symbol_input.setText(symbol)
+        self.entry_input.setValue(entry)
+        self.sl_input.setValue(sl)
+        self.tp_input.setValue(tp if tp is not None else 0.0)
+
+    def _handle_calculate(self) -> None:
+        tp_val = self.tp_input.value()
+        params = {
+            "symbol": self.symbol_input.text().strip().upper() or "EURUSD",
+            "account_balance": float(self.balance_input.value()),
+            "risk_percent": float(self.risk_pct_input.value()),
+            "entry_price": float(self.entry_input.value()),
+            "stop_loss": float(self.sl_input.value()),
+            "take_profit": float(tp_val) if tp_val > 0 else None,
+        }
+        self.calc_btn.setEnabled(False)
+        self._on_calculate(params)
+
+    def set_result(self, payload: dict[str, Any]) -> None:
+        self.calc_btn.setEnabled(True)
+        lines = [
+            f"Symbol:              {payload['symbol']} ({payload['direction']})",
+            f"Recommended Size:    {payload['recommended_lots']:.2f} Standard Lots "
+            f"({payload['mini_lots']:.2f} mini / {payload['micro_lots']:.0f} micro / {payload['units']:,} units)",
+            f"Target Risk:         ${payload['risk_amount_usd']:,.2f} ({payload['risk_percent']:.2f}% of ${payload['account_balance_usd']:,.2f})",
+            f"Stop Distance:       {payload['stop_distance_pips']:.2f} pips (Pip Value: ${payload['pip_value_per_standard_lot_usd']:.2f}/lot)",
+        ]
+        if payload.get("risk_reward_ratio") is not None:
+            lines.append(
+                f"Projected Reward:    ${payload['potential_profit_usd']:,.2f} (R:R {payload['risk_reward_ratio']:.2f}:1)"
+            )
+        warnings = payload.get("warnings") or []
+        if warnings:
+            lines.append("")
+            lines.append("WARNINGS:")
+            for w in warnings:
+                lines.append(f"  - {w}")
+        self.result_box.setPlainText("
+".join(lines))
+
+    def set_error(self, message: str) -> None:
+        self.calc_btn.setEnabled(True)
+        self.result_box.setPlainText(f"Calculation error: {message}")
