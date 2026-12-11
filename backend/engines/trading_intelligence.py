@@ -21,10 +21,12 @@ class TradingIntelligenceEngine:
         min_risk_reward: float = 2.0,
         min_mtf_agreement_pct: float = 50.0,
         max_candle_age_seconds: float = 14400.0,
+        min_trade_confidence: float = 70.0,
     ) -> None:
         self.min_risk_reward = min_risk_reward
         self.min_mtf_agreement_pct = min_mtf_agreement_pct
         self.max_candle_age_seconds = max_candle_age_seconds
+        self.min_trade_confidence = min_trade_confidence
 
     @staticmethod
     def _compute_trade_levels(
@@ -192,13 +194,6 @@ class TradingIntelligenceEngine:
                     f"Risk/reward ratio ({levels['risk_reward_ratio']}) below minimum {self.min_risk_reward}."
                 )
 
-        if no_trade_reasons:
-            final_decision: TradeDecisionLabel = "NO TRADE"
-            final_direction: Literal["BUY", "SELL", "NONE"] = "NONE"
-        else:
-            final_decision = raw_decision
-            final_direction = direction
-
         pillar_signs = [
             1 if blended_tech > 10 else (-1 if blended_tech < -10 else 0),
             1 if fund_score > 10 else (-1 if fund_score < -10 else 0),
@@ -210,14 +205,36 @@ class TradingIntelligenceEngine:
         else:
             pillar_alignment_bonus = 5.0
 
-        raw_confidence = (
+        pre_gate_confidence = (
             min(40.0, abs(weighted_score) * 0.65)
             + pillar_alignment_bonus
             + (mtf_agreement * 0.15)
             - (15.0 if vol_regime == "high" else 0.0)
             - (25.0 if no_trade_reasons else 0.0)
         )
-        confidence_score = round(max(0.0, min(100.0, raw_confidence)), 2)
+        confidence_score = round(max(0.0, min(100.0, pre_gate_confidence)), 2)
+
+        if direction in ("BUY", "SELL") and confidence_score <= self.min_trade_confidence:
+            no_trade_reasons.append(
+                f"Trade confidence ({confidence_score:.2f}% <= {self.min_trade_confidence:.1f}%) below institutional threshold."
+            )
+            confidence_score = round(max(0.0, confidence_score - 15.0), 2)
+
+        if no_trade_reasons:
+            final_decision: TradeDecisionLabel = "NO TRADE"
+            final_direction: Literal["BUY", "SELL", "NONE"] = "NONE"
+            levels = {
+                "entry_zone_low": None,
+                "entry_zone_high": None,
+                "stop_loss": None,
+                "take_profit_1": None,
+                "take_profit_2": None,
+                "risk_reward_ratio": None,
+                "invalidation_criteria": "No active directional setup; wait for >70% multi-pillar confidence.",
+            }
+        else:
+            final_decision = raw_decision
+            final_direction = direction
 
         return {
             "symbol": canonical_symbol,
