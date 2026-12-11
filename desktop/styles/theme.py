@@ -1,16 +1,16 @@
 COLORS = {
-    "bg_canvas": "#0B0F19",
-    "bg_sidebar": "#0F1524",
-    "bg_card": "#131B2E",
-    "bg_input": "#1A233A",
-    "border": "#24304D",
-    "text_primary": "#F1F5F9",
-    "text_secondary": "#94A3B8",
-    "accent_blue": "#3B82F6",
-    "accent_blue_hover": "#2563EB",
-    "bullish": "#10B981",
-    "bearish": "#EF4444",
-    "warning": "#F59E0B",
+    "bg_canvas": "#FFFFFF",
+    "bg_sidebar": "#F8FAFC",
+    "bg_card": "#FFFFFF",
+    "bg_input": "#F1F5F9",
+    "border": "#CBD5E1",
+    "text_primary": "#0F172A",
+    "text_secondary": "#475569",
+    "accent_blue": "#2563EB",
+    "accent_blue_hover": "#1D4ED8",
+    "bullish": "#059669",
+    "bearish": "#DC2626",
+    "warning": "#D97706",
     "neutral": "#64748B",
 }
 
@@ -73,10 +73,10 @@ QPushButton#PrimaryButton:hover {{
 
 QPushButton#PrimaryButton:disabled {{
     background-color: {COLORS["neutral"]};
-    color: #CBD5E1;
+    color: #F8FAFC;
 }}
 
-QComboBox, QLineEdit, QTextEdit, QPlainTextEdit {{
+QComboBox, QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox {{
     background-color: {COLORS["bg_input"]};
     color: {COLORS["text_primary"]};
     border: 1px solid {COLORS["border"]};
@@ -96,6 +96,7 @@ QTableWidget {{
     border: 1px solid {COLORS["border"]};
     border-radius: 6px;
     selection-background-color: {COLORS["accent_blue"]};
+    selection-color: #FFFFFF;
 }}
 
 QHeaderView::section {{

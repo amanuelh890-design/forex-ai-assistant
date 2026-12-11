@@ -113,7 +113,7 @@ class CandlestickChartWidget(QWidget):
                 out[i] = alpha * arr[i] + (1.0 - alpha) * out[i - 1]
             return out
 
-        self.plot_widget.plot(x_vals, _ema(closes, 20), pen=pg.mkPen("#38BDF8", width=1.5))
+        self.plot_widget.plot(x_vals, _ema(closes, 20), pen=pg.mkPen("#0284C7", width=1.5))
         self.plot_widget.plot(x_vals, _ema(closes, 50), pen=pg.mkPen("#F59E0B", width=1.5))
         if len(closes) >= 60:
             self.plot_widget.plot(x_vals, _ema(closes, 200), pen=pg.mkPen("#A855F7", width=1.5))
@@ -144,8 +144,8 @@ class CandlestickChartWidget(QWidget):
 
         trade_plan = bundle.get("decision", {}).get("trade_plan", {})
         level_specs = [
-            ("entry_zone_low", "#38BDF8", Qt.PenStyle.DashLine, "Entry Low"),
-            ("entry_zone_high", "#38BDF8", Qt.PenStyle.DashLine, "Entry High"),
+            ("entry_zone_low", "#0284C7", Qt.PenStyle.DashLine, "Entry Low"),
+            ("entry_zone_high", "#0284C7", Qt.PenStyle.DashLine, "Entry High"),
             ("stop_loss", COLORS["bearish"], Qt.PenStyle.DashDotLine, "Stop Loss"),
             ("take_profit_1", COLORS["bullish"], Qt.PenStyle.DashLine, "TP 1"),
             ("take_profit_2", COLORS["bullish"], Qt.PenStyle.DotLine, "TP 2"),

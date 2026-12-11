@@ -132,7 +132,7 @@ class ForexAssistantMainWindow(QMainWindow):
 
         safety_pill = QLabel("ANALYSIS ONLY • NO AUTO-TRADING")
         safety_pill.setStyleSheet(
-            f"background-color: #064E3B; color: {COLORS['bullish']}; "
+            f"background-color: #ECFDF5; border: 1px solid #A7F3D0; color: {COLORS['bullish']}; "
             "font-weight: 700; font-size: 11px; padding: 4px 10px; border-radius: 10px;"
         )
         top_layout.addWidget(safety_pill)
