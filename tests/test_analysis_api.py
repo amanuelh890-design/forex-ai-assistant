@@ -59,6 +59,7 @@ def test_full_analysis_run_and_chat_endpoints(monkeypatch):
             json={
                 "symbol": "EUR/USD",
                 "timeframe": "60",
+                "include_mtf": False,
                 "policy_overrides": {"EUR": 90.0, "USD": -90.0},
                 "institutional_bias_override": "Strongly Bullish EUR / Dovish USD",
                 "supplied_candles": candles,
