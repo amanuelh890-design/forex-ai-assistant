@@ -59,11 +59,8 @@ def test_full_analysis_run_and_chat_endpoints(monkeypatch):
             json={
                 "symbol": "EUR/USD",
                 "timeframe": "60",
-                "policy_overrides": {"EUR": 50.0, "USD": -40.0},
-                "headlines": [
-                    {"title": "ECB signals hawkish inflation stance as Eurozone growth beats forecasts", "currency": "EUR", "impact": "high"},
-                    {"title": "US dollar weakens after soft manufacturing and jobs data", "currency": "USD", "impact": "high"},
-                ],
+                "policy_overrides": {"EUR": 90.0, "USD": -90.0},
+                "institutional_bias_override": "Strongly Bullish EUR / Dovish USD",
                 "supplied_candles": candles,
             },
         )

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.core.config import get_settings
 from backend.core.logging_config import setup_logging
 from backend.db.models import (
     AnalysisHistory,
@@ -101,7 +102,7 @@ def run_full_pair_analysis(
     fund_engine = FundamentalAnalysisEngine()
     sent_engine = SentimentAnalysisEngine()
     cal_svc = EconomicCalendarService()
-    ti_engine = TradingIntelligenceEngine()
+    ti_engine = TradingIntelligenceEngine(min_trade_confidence=get_settings().min_trade_confidence)
     ai_svc = GeminiIntelligenceService()
 
     freshness_seconds: float | None = None
