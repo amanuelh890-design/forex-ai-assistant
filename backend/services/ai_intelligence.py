@@ -246,7 +246,7 @@ class GeminiIntelligenceService:
             """Run deterministic Python technical analysis on live MT5 OHLC candles for a symbol and timeframe (e.g. H1)."""
             clean_sym = normalize_symbol(symbol)
             clean_tf = normalize_timeframe(timeframe)
-            candle_res = mt5_svc.fetch_ohlc_candles(clean_sym, clean_tf, count=120)
+            candle_res = mt5_svc.fetch_ohlc_candles(clean_sym, clean_tf, count=1000)
             if candle_res.get("status") != "ok":
                 return {
                     "status": candle_res.get("status", "unavailable"),

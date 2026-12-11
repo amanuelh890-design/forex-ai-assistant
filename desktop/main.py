@@ -31,7 +31,7 @@ from desktop.views.workspace_views import (
 )
 
 
-def _build_demo_candles(symbol: str, count: int = 100) -> list[dict[str, Any]]:
+def _build_demo_candles(symbol: str, count: int = 1000) -> list[dict[str, Any]]:
     """Generate realistic sample OHLC candles when local MT5 terminal is closed."""
     start = datetime.now(timezone.utc) - timedelta(hours=count)
     is_jpy = symbol.upper().endswith("JPY")
@@ -254,7 +254,7 @@ class ForexAssistantMainWindow(QMainWindow):
         timeframe = self.tf_combo.currentText().strip().upper() or "H1"
         self._set_busy(True, f"Analyzing {symbol} ({timeframe})...")
 
-        supplied = _build_demo_candles(symbol, count=100) if use_demo else None
+        supplied = _build_demo_candles(symbol, count=1000) if use_demo else None
         worker = ApiWorker(
             self.api.run_analysis,
             symbol=symbol,

@@ -147,7 +147,7 @@ def run_full_pair_analysis(
                 continue
             if tf_code in candles_by_tf:
                 continue
-            sub_res = mt5_svc.fetch_ohlc_candles(canonical_symbol, tf_code, count=100)
+            sub_res = mt5_svc.fetch_ohlc_candles(canonical_symbol, tf_code, count=1000)
             if sub_res.get("status") == "ok" and len(sub_res["candles"]) >= 30:
                 candles_by_tf[tf_code] = sub_res["candles"]
         if len(candles_by_tf) > 1:
