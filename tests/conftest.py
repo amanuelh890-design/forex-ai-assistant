@@ -1,13 +1,11 @@
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 
-from dotenv import load_dotenv
 import pytest
-
-load_dotenv(override=False)
-_ORIGINAL_DB_URL = os.environ.get("DATABASE_URL")
-_ORIGINAL_DB_POOLED = os.environ.get("DATABASE_URL_POOLED")
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 _TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="forex_ai_pytest_"))
 _TEST_DB_PATH = _TEST_DB_DIR / "pytest_isolated.db"
@@ -15,6 +13,13 @@ _SQLITE_URL = f"sqlite:///{_TEST_DB_PATH.as_posix()}"
 
 os.environ["DATABASE_URL"] = _SQLITE_URL
 os.environ["DATABASE_URL_POOLED"] = _SQLITE_URL
+
+
+@event.listens_for(Engine, "connect")
+def _register_sqlite_pg_compat(dbapi_connection, _connection_record) -> None:
+    """Provide PostgreSQL-compatible version() function when pytest runs against SQLite."""
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        dbapi_connection.create_function("version", 0, lambda: "SQLite 3 (pytest-isolated)")
 
 
 def _clear_all_caches() -> None:
@@ -40,27 +45,10 @@ _clear_all_caches()
 
 
 @pytest.fixture(autouse=True)
-def _route_db_per_test(request):
-    """Use real Neon PostgreSQL for DB/health checks, and isolated SQLite for all other tests."""
+def _clean_sqlite_tables():
+    """Reset isolated SQLite schema before every test so live Neon data never leaks in."""
     from backend.db.models import Base
     from backend.db.session import get_db
-
-    health_tests = {
-        "test_database_health_check_structure",
-        "test_readiness_endpoint",
-        "test_integrations_status_endpoint",
-    }
-
-    if request.node.name in health_tests and _ORIGINAL_DB_URL:
-        os.environ["DATABASE_URL"] = _ORIGINAL_DB_URL
-        if _ORIGINAL_DB_POOLED:
-            os.environ["DATABASE_URL_POOLED"] = _ORIGINAL_DB_POOLED
-        _clear_all_caches()
-        yield
-        os.environ["DATABASE_URL"] = _SQLITE_URL
-        os.environ["DATABASE_URL_POOLED"] = _SQLITE_URL
-        _clear_all_caches()
-        return
 
     os.environ["DATABASE_URL"] = _SQLITE_URL
     os.environ["DATABASE_URL_POOLED"] = _SQLITE_URL
