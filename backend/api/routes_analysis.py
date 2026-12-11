@@ -40,7 +40,7 @@ router = APIRouter(prefix="/api/v1", tags=["Analysis & AI"])
 class RunAnalysisRequest(BaseModel):
     symbol: str = Field(..., min_length=6, max_length=32, examples=["EURUSD"])
     timeframe: str = Field(default="H1", min_length=1, max_length=16, examples=["H1"])
-    candle_count: int = Field(default=150, ge=30, le=2000)
+    candle_count: int = Field(default=1000, ge=30, le=2000)
     include_mtf: bool = Field(default=True)
     mtf_timeframes: list[str] = Field(default_factory=lambda: ["D1", "H4", "H1", "M15"])
     policy_overrides: dict[str, float] | None = Field(default=None)
