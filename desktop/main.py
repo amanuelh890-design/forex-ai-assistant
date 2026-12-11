@@ -204,8 +204,9 @@ class ForexAssistantMainWindow(QMainWindow):
         self.sync_feeds_btn = QPushButton("Sync Calendar & News")
         self.sync_feeds_btn.setObjectName("PrimaryButton")
         self.sync_feeds_btn.clicked.connect(self.sync_calendar_and_news)
+        self.sync_feeds_btn.setMaximumWidth(210)
         if self.calendar_view.layout() is not None:
-            self.calendar_view.layout().insertWidget(1, self.sync_feeds_btn)
+            self.calendar_view.layout().insertWidget(1, self.sync_feeds_btn, 0, Qt.AlignmentFlag.AlignRight)
         self.signals_view = SignalsHistoryView(on_refresh=self.refresh_signals)
         self.chat_view = AiChatView(on_send_query=self.send_chat_query)
         self.integrations_view = IntegrationsGuardrailsView(on_refresh=self.refresh_integrations)
