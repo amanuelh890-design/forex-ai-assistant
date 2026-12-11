@@ -342,6 +342,7 @@ class ForexAssistantMainWindow(QMainWindow):
         self._sync_in_flight = False
         self.sync_feeds_btn.setEnabled(True)
         self.sync_feeds_btn.setText("Sync Calendar & News")
+        self.sync_feeds_btn.repaint()
         box = getattr(self, "_sync_result_box", {})
         if "error" in box:
             self.status_indicator.setText(f"Feed sync failed: {box['error'][:60]}")
