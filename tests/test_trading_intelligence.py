@@ -70,3 +70,24 @@ def test_trading_intelligence_enforces_no_trade_on_event_risk_or_conflict():
     )
     assert conflict_blocked["decision"] == "NO TRADE"
     assert any("divergence" in reason.lower() for reason in conflict_blocked["no_trade_reasons"])
+
+def test_trading_intelligence_enforces_70_pct_confidence_gate():
+    from backend.engines.trading_intelligence import TradingIntelligenceEngine
+
+    engine = TradingIntelligenceEngine(min_trade_confidence=70.0)
+    res = engine.evaluate_opportunity(
+        symbol="EURUSD",
+        timeframe="H1",
+        technical={
+            "score": 32.0,
+            "indicators": {"last_close": 1.0850, "atr_14": 0.0012, "volatility_regime": "normal"},
+            "market_structure": {"latest_swing_low": {"price": 1.0820}},
+            "smart_money_concepts": {"order_blocks": []},
+        },
+        fundamental={"score": 25.0},
+        sentiment={"score": 0.0},
+        mtf={"composite_mtf_score": 30.0, "mtf_agreement_pct": 66.7},
+    )
+    assert res["decision"] == "NO TRADE"
+    assert res["trading_direction"] == "NONE"
+    assert any("70.0%" in reason for reason in res["no_trade_reasons"])
