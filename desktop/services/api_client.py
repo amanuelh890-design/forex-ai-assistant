@@ -99,6 +99,23 @@ class BackendApiClient:
                 raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
             return resp.json()
 
+    def update_signal_outcome(self, signal_id: int, outcome_status: str) -> dict[str, Any]:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.patch(
+                f"{self.base_url}/api/v1/analysis/signals/{signal_id}/outcome",
+                json={"outcome_status": outcome_status},
+            )
+            if resp.status_code >= 400:
+                detail = resp.json().get("detail", resp.text)
+                raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
+            return resp.json()
+
+    def get_performance_summary(self) -> dict[str, Any]:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(f"{self.base_url}/api/v1/analysis/performance")
+            resp.raise_for_status()
+            return resp.json()
+
 class WorkerSignals(QObject):
     finished = Signal(object)
     error = Signal(str)

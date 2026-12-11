@@ -203,16 +203,23 @@ class JsonSectionView(QWidget):
 
 
 class SignalsHistoryView(QWidget):
-    """Table view displaying persisted TradingSignal audit rows from Neon PostgreSQL."""
+    """Table view displaying persisted TradingSignal audit rows, outcome controls & KPIs."""
 
-    def __init__(self, on_refresh: Callable[[], None], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        on_refresh: Callable[[], None],
+        on_update_outcome: Callable[[int, str], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
+        self._on_update_outcome = on_update_outcome
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
 
         header = QHBoxLayout()
-        title = QLabel("Persisted Trading Signals & Decision Audit Log")
+        title = QLabel("Persisted Trading Signals & Performance Journal")
         title.setStyleSheet("font-weight: 700; font-size: 15px;")
         refresh_btn = QPushButton("Refresh Signals")
         refresh_btn.setObjectName("PrimaryButton")
@@ -222,8 +229,39 @@ class SignalsHistoryView(QWidget):
         header.addWidget(refresh_btn)
         layout.addLayout(header)
 
-        self.table = QTableWidget(0, 9)
+        self.perf_label = QLabel(
+            "Closed: 0  |  Win Rate: 0.0%  |  Net R: 0.00R  |  Expectancy: 0.00R  |  Avg R:R: 0.00"
+        )
+        self.perf_label.setStyleSheet(
+            f"background-color: {COLORS['bg_card']}; color: {COLORS['text_primary']}; "
+            f"border: 1px solid {COLORS['border']}; border-radius: 6px; padding: 8px 12px; font-weight: 600;"
+        )
+        layout.addWidget(self.perf_label)
+
+        action_row = QHBoxLayout()
+        action_lbl = QLabel("Selected Signal Outcome:")
+        action_lbl.setStyleSheet(f"color: {COLORS['text_secondary']}; font-weight: 600;")
+        action_row.addWidget(action_lbl)
+
+        for btn_text, status_val, color_key in [
+            ("Mark WIN", "win", "bullish"),
+            ("Mark LOSS", "loss", "bearish"),
+            ("Mark BE", "breakeven", "text_primary"),
+            ("Mark EXPIRED", "expired", "text_secondary"),
+        ]:
+            btn = QPushButton(btn_text)
+            btn.setStyleSheet(
+                f"background-color: {COLORS['bg_input']}; color: {COLORS[color_key]}; "
+                f"border: 1px solid {COLORS['border']}; border-radius: 5px; padding: 5px 10px; font-weight: 600;"
+            )
+            btn.clicked.connect(lambda _checked=False, s=status_val: self._emit_outcome(s))
+            action_row.addWidget(btn)
+        action_row.addStretch()
+        layout.addLayout(action_row)
+
+        self.table = QTableWidget(0, 10)
         self.table.setAlternatingRowColors(True)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setHorizontalHeaderLabels(
             [
                 "ID",
@@ -234,11 +272,35 @@ class SignalsHistoryView(QWidget):
                 "Stop Loss",
                 "TP 1",
                 "R:R",
+                "Outcome",
                 "Created (UTC)",
             ]
         )
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table)
+
+    def _emit_outcome(self, outcome_status: str) -> None:
+        if self._on_update_outcome is None:
+            return
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        id_item = self.table.item(row, 0)
+        if id_item and id_item.text().isdigit():
+            self._on_update_outcome(int(id_item.text()), outcome_status)
+
+    def set_performance(self, perf: dict[str, Any]) -> None:
+        closed = perf.get("closed_trades", 0)
+        wr = perf.get("win_rate_pct", 0.0)
+        net_r = perf.get("net_r_multiple", 0.0)
+        exp_r = perf.get("expectancy_r", 0.0)
+        avg_rr = perf.get("avg_risk_reward", 0.0)
+        wins = perf.get("wins", 0)
+        losses = perf.get("losses", 0)
+        self.perf_label.setText(
+            f"Closed: {closed} ({wins}W / {losses}L)  |  Win Rate: {wr:.2f}%  |  "
+            f"Net R: {net_r:+.2f}R  |  Expectancy: {exp_r:+.2f}R  |  Avg R:R: {avg_rr:.2f}"
+        )
 
     def populate(self, signals: list[dict[str, Any]]) -> None:
         self.table.setRowCount(len(signals))
@@ -248,6 +310,7 @@ class SignalsHistoryView(QWidget):
                 if item.get("entry_zone_low")
                 else "—"
             )
+            outcome = str(item.get("outcome_status") or "pending").upper()
             values = [
                 str(item.get("id", "")),
                 str(item.get("symbol", "")),
@@ -257,13 +320,18 @@ class SignalsHistoryView(QWidget):
                 str(item.get("stop_loss") or "—"),
                 str(item.get("take_profit_1") or "—"),
                 str(item.get("risk_reward_ratio") or "—"),
+                outcome,
                 str(item.get("created_at_utc", ""))[:19],
             ]
             for c, val in enumerate(values):
                 cell = QTableWidgetItem(val)
                 cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if c == 8:
+                    if outcome == "WIN":
+                        cell.setForeground(QColor(COLORS["bullish"]))
+                    elif outcome == "LOSS":
+                        cell.setForeground(QColor(COLORS["bearish"]))
                 self.table.setItem(r, c, cell)
-
 
 class AiChatView(QWidget):
     """Natural-language AI Forex Analyst chat console backed by Gemini tool calling."""

@@ -212,7 +212,10 @@ class ForexAssistantMainWindow(QMainWindow):
             on_scan=self.trigger_watchlist_scan,
             on_open_symbol=self._open_symbol_from_watchlist,
         )
-        self.signals_view = SignalsHistoryView(on_refresh=self.refresh_signals)
+        self.signals_view = SignalsHistoryView(
+            on_refresh=self.refresh_signals,
+            on_update_outcome=self.update_signal_outcome,
+        )
         self.chat_view = AiChatView(on_send_query=self.send_chat_query)
         self.integrations_view = IntegrationsGuardrailsView(on_refresh=self.refresh_integrations)
 
@@ -363,7 +366,30 @@ class ForexAssistantMainWindow(QMainWindow):
         if hasattr(self, "run_live_analysis"):
             self.run_live_analysis()
 
+
+    def refresh_performance(self) -> None:
+        worker = ApiWorker(self.api.get_performance_summary)
+        worker.signals.finished.connect(self.signals_view.set_performance)
+        self.thread_pool.start(worker)
+
+    def update_signal_outcome(self, signal_id: int, outcome_status: str) -> None:
+        self.status_indicator.setText(f"Updating signal #{signal_id} -> {outcome_status.upper()}...")
+        worker = ApiWorker(self.api.update_signal_outcome, signal_id, outcome_status)
+        worker.signals.finished.connect(self._on_outcome_updated)
+        worker.signals.error.connect(
+            lambda err: self.status_indicator.setText(f"Outcome update failed: {err}")
+        )
+        self.thread_pool.start(worker)
+
+    def _on_outcome_updated(self, payload: dict[str, Any]) -> None:
+        self.status_indicator.setText(
+            f"Signal #{payload.get('id')} marked {str(payload.get('outcome_status', '')).upper()}"
+        )
+        self.refresh_signals()
+        self.refresh_performance()
+
     def refresh_signals(self) -> None:
+        self.refresh_performance()
         worker = ApiWorker(self.api.list_signals, limit=50)
         worker.signals.finished.connect(
             lambda res: self.signals_view.populate(res.get("signals", []))

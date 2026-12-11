@@ -600,3 +600,94 @@ def scan_watchlist_pairs(
         "results": results,
         "errors": errors,
     }
+
+
+ALLOWED_OUTCOME_STATUSES = {"pending", "win", "loss", "breakeven", "expired", "skipped"}
+
+
+class UpdateSignalOutcomeRequest(BaseModel):
+    outcome_status: str = Field(..., min_length=3, max_length=24, examples=["win"])
+
+
+@router.patch("/analysis/signals/{signal_id}/outcome")
+def update_signal_outcome(
+    signal_id: int,
+    request: UpdateSignalOutcomeRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update the realized outcome status of a persisted TradingSignal."""
+    normalized = request.outcome_status.strip().lower()
+    if normalized not in ALLOWED_OUTCOME_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid outcome_status '{request.outcome_status}'. Allowed: {sorted(ALLOWED_OUTCOME_STATUSES)}",
+        )
+
+    sig = db.execute(
+        select(TradingSignal).where(TradingSignal.id == signal_id)
+    ).scalar_one_or_none()
+    if sig is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"TradingSignal id={signal_id} not found.",
+        )
+
+    sig.outcome_status = normalized
+    db.commit()
+    db.refresh(sig)
+
+    return {
+        "id": sig.id,
+        "timeframe": sig.timeframe,
+        "decision": sig.decision,
+        "outcome_status": sig.outcome_status,
+        "risk_reward_ratio": str(sig.risk_reward_ratio) if sig.risk_reward_ratio is not None else None,
+        "confidence_score": str(sig.confidence_score) if sig.confidence_score is not None else None,
+    }
+
+
+@router.get("/analysis/performance")
+def get_signal_performance_summary(
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compute deterministic win rate, net R-multiple, expectancy, and average R:R across persisted signals."""
+    rows = db.execute(select(TradingSignal)).scalars().all()
+
+    total_signals = len(rows)
+    actionable = [r for r in rows if r.decision != "NO TRADE"]
+    wins = [r for r in actionable if (r.outcome_status or "").lower() == "win"]
+    losses = [r for r in actionable if (r.outcome_status or "").lower() == "loss"]
+    breakevens = [r for r in actionable if (r.outcome_status or "").lower() == "breakeven"]
+    pending = [r for r in actionable if (r.outcome_status or "pending").lower() == "pending"]
+    expired = [r for r in actionable if (r.outcome_status or "").lower() == "expired"]
+    skipped = [r for r in actionable if (r.outcome_status or "").lower() == "skipped"]
+
+    closed_count = len(wins) + len(losses) + len(breakevens)
+    win_rate_pct = round((len(wins) / closed_count) * 100.0, 2) if closed_count > 0 else 0.0
+
+    net_r = 0.0
+    for w in wins:
+        net_r += float(w.risk_reward_ratio) if w.risk_reward_ratio is not None else 1.0
+    net_r -= float(len(losses))
+    net_r = round(net_r, 2)
+
+    expectancy_r = round(net_r / closed_count, 2) if closed_count > 0 else 0.0
+
+    rr_vals = [float(r.risk_reward_ratio) for r in actionable if r.risk_reward_ratio is not None]
+    avg_rr = round(sum(rr_vals) / len(rr_vals), 2) if rr_vals else 0.0
+
+    return {
+        "total_signals": total_signals,
+        "actionable_signals": len(actionable),
+        "closed_trades": closed_count,
+        "wins": len(wins),
+        "losses": len(losses),
+        "breakevens": len(breakevens),
+        "pending": len(pending),
+        "expired": len(expired),
+        "skipped": len(skipped),
+        "win_rate_pct": win_rate_pct,
+        "net_r_multiple": net_r,
+        "expectancy_r": expectancy_r,
+        "avg_risk_reward": avg_rr,
+    }
