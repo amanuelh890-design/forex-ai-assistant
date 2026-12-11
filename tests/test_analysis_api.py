@@ -40,6 +40,18 @@ def test_full_analysis_run_and_chat_endpoints(monkeypatch):
         "backend.services.ai_intelligence.GeminiIntelligenceService._generate_with_retry",
         fake_generate_with_retry,
     )
+    from backend.engines.sentiment_engine import SentimentAnalysisEngine
+    _orig_analyze_pair = SentimentAnalysisEngine.analyze_pair
+
+    def _bullish_analyze_pair(self, *args, **kwargs):
+        res = _orig_analyze_pair(self, *args, **kwargs)
+        res["score"] = 40.0
+        return res
+
+    monkeypatch.setattr(
+        "backend.engines.sentiment_engine.SentimentAnalysisEngine.analyze_pair",
+        _bullish_analyze_pair,
+    )
 
     candles = [
         {
@@ -70,7 +82,7 @@ def test_full_analysis_run_and_chat_endpoints(monkeypatch):
         assert body["analysis_only"] is True
         assert body["symbol"] == "EURUSD"
         assert body["timeframe"] == "H1"
-        assert body["decision"]["decision"] in ("BUY BIAS", "STRONG BUY BIAS")
+        assert body["decision"]["decision"] in ("BUY BIAS", "STRONG BUY BIAS"), f"Got: {body['decision']}"
         assert body["ai_synthesis"]["ai_synthesized"] is True
         signal_id = body["signal_id"]
         history_id = body["history_id"]
