@@ -28,6 +28,7 @@ from desktop.views.workspace_views import (
     JsonSectionView,
     OverviewChartView,
     SignalsHistoryView,
+    WatchlistScannerView,
 )
 
 
@@ -207,12 +208,17 @@ class ForexAssistantMainWindow(QMainWindow):
         self.sync_feeds_btn.setMaximumWidth(210)
         if self.calendar_view.layout() is not None:
             self.calendar_view.layout().insertWidget(1, self.sync_feeds_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self.watchlist_view = WatchlistScannerView(
+            on_scan=self.trigger_watchlist_scan,
+            on_open_symbol=self._open_symbol_from_watchlist,
+        )
         self.signals_view = SignalsHistoryView(on_refresh=self.refresh_signals)
         self.chat_view = AiChatView(on_send_query=self.send_chat_query)
         self.integrations_view = IntegrationsGuardrailsView(on_refresh=self.refresh_integrations)
 
         views = [
             ("Market & Chart", self.overview_view),
+            ("Watchlist Scanner", self.watchlist_view),
             ("Technical & SMC", self.technical_view),
             ("Fundamental & Macro", self.fundamental_view),
             ("Sentiment", self.sentiment_view),
@@ -415,6 +421,42 @@ class ForexAssistantMainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+    def _open_symbol_from_watchlist(self, symbol: str) -> None:
+        self.symbol_combo.setCurrentText(symbol)
+        self._switch_tab(0)
+
+    def trigger_watchlist_scan(self, use_demo: bool = False) -> None:
+        watchlist = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
+        timeframe = self.tf_combo.currentText().strip().upper() or "H1"
+        self.status_indicator.setText(f"Scanning Watchlist ({timeframe})...")
+
+        supplied_map = (
+            {sym: _build_demo_candles(sym, count=1000) for sym in watchlist}
+            if use_demo
+            else None
+        )
+        worker = ApiWorker(
+            self.api.scan_watchlist,
+            symbols=watchlist,
+            timeframe=timeframe,
+            include_mtf=not use_demo,
+            supplied_candles_by_symbol=supplied_map,
+        )
+        worker.signals.finished.connect(self._on_watchlist_scan_finished)
+        worker.signals.error.connect(self._on_watchlist_scan_error)
+        self.thread_pool.start(worker)
+
+    def _on_watchlist_scan_finished(self, payload: dict[str, Any]) -> None:
+        self.watchlist_view.set_scan_payload(payload)
+        q_cnt = payload.get("qualified_count", 0)
+        s_cnt = payload.get("scanned_count", 0)
+        self.status_indicator.setText(f"Watchlist Scan Complete: {q_cnt}/{s_cnt} Qualified (>70%)")
+
+    def _on_watchlist_scan_error(self, err: str) -> None:
+        self.watchlist_view.set_scan_error(err)
+        self.status_indicator.setText("Watchlist Scan Failed")
+
+
 def main() -> None:
     app = QApplication(sys.argv)
     app.setStyleSheet(DARK_FINANCIAL_QSS)
@@ -425,3 +467,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

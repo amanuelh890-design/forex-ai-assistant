@@ -1,6 +1,7 @@
 import json
 from typing import Any, Callable
 
+from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -372,3 +373,134 @@ class IntegrationsGuardrailsView(QWidget):
         self.refresh_btn.setEnabled(True)
         self.refresh_btn.setText("Check All Connections")
         self.status_box.setPlainText(json.dumps(payload, indent=2, default=str))
+
+class WatchlistScannerView(QWidget):
+    """Multi-pair institutional watchlist scanner highlighting >70.0% confidence setups."""
+
+    def __init__(
+        self,
+        on_scan: Callable[[bool], None],
+        on_open_symbol: Callable[[str], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._on_scan = on_scan
+        self._on_open_symbol = on_open_symbol
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+
+        card, c_layout = _make_card("Multi-Pair Institutional Watchlist Scanner (EURUSD, GBPUSD, USDJPY, XAUUSD)")
+        ctrl_row = QHBoxLayout()
+
+        self.summary_lbl = QLabel(
+            "Scans core watchlist pairs against the >70.0% multi-pillar institutional confidence threshold."
+        )
+        self.summary_lbl.setStyleSheet(f"color: {COLORS['text_secondary']}; font-weight: 600;")
+        ctrl_row.addWidget(self.summary_lbl)
+        ctrl_row.addStretch()
+
+        self.scan_live_btn = QPushButton("Scan Live Watchlist (MT5)")
+        self.scan_live_btn.setObjectName("PrimaryButton")
+        self.scan_live_btn.clicked.connect(lambda: self._trigger(use_demo=False))
+        ctrl_row.addWidget(self.scan_live_btn)
+
+        self.scan_demo_btn = QPushButton("Scan Demo Watchlist")
+        self.scan_demo_btn.setStyleSheet(
+            f"background-color: {COLORS['bg_input']}; color: {COLORS['text_primary']}; "
+            f"border: 1px solid {COLORS['border']}; border-radius: 6px; padding: 8px 12px; font-weight: 600;"
+        )
+        self.scan_demo_btn.clicked.connect(lambda: self._trigger(use_demo=True))
+        ctrl_row.addWidget(self.scan_demo_btn)
+
+        c_layout.addLayout(ctrl_row)
+
+        self.table = QTableWidget(0, 9)
+        self.table.setHorizontalHeaderLabels([
+            "Symbol",
+            "TF",
+            "Decision",
+            "Confidence",
+            "Gate (>70%)",
+            "Tech / Fund / Sent",
+            "Entry Zone",
+            "Stop Loss / TP1",
+            "Gate / Filter Note",
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.cellDoubleClicked.connect(self._handle_row_double_click)
+        c_layout.addWidget(self.table, stretch=1)
+
+        hint = QLabel("Tip: Double-click any row to load that pair into the main candlestick chart.")
+        hint.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 11px;")
+        c_layout.addWidget(hint)
+
+        layout.addWidget(card, stretch=1)
+
+    def _trigger(self, use_demo: bool) -> None:
+        self.scan_live_btn.setEnabled(False)
+        self.scan_demo_btn.setEnabled(False)
+        self.summary_lbl.setText("Scanning EURUSD, GBPUSD, USDJPY, XAUUSD...")
+        self._on_scan(use_demo)
+
+    def set_scan_error(self, message: str) -> None:
+        self.scan_live_btn.setEnabled(True)
+        self.scan_demo_btn.setEnabled(True)
+        self.summary_lbl.setText(f"Scan failed: {message}")
+
+    def set_scan_payload(self, payload: dict[str, Any]) -> None:
+        self.scan_live_btn.setEnabled(True)
+        self.scan_demo_btn.setEnabled(True)
+
+        rows = payload.get("results", [])
+        errors = payload.get("errors", [])
+        qualified = payload.get("qualified_count", 0)
+        tf = payload.get("timeframe", "H1")
+        self.summary_lbl.setText(
+            f"Scanned {len(rows)} pairs ({tf}) • {qualified} setup(s) qualified (>70.0%)"
+            + (f" • {len(errors)} unavailable" if errors else "")
+        )
+
+        self.table.setRowCount(len(rows))
+        for r_idx, item in enumerate(rows):
+            is_qual = bool(item.get("institutional_qualified"))
+            conf = float(item.get("confidence_score", 0.0))
+            pillars = item.get("pillar_scores", {})
+            p_str = (
+                f"{pillars.get('technical_score', 0):.0f} / "
+                f"{pillars.get('fundamental_score', 0):.0f} / "
+                f"{pillars.get('sentiment_score', 0):.0f}"
+            )
+            e_low, e_high = item.get("entry_zone_low"), item.get("entry_zone_high")
+            entry_str = f"{e_low} - {e_high}" if (e_low is not None and e_high is not None) else "—"
+            sl, tp1 = item.get("stop_loss"), item.get("take_profit_1")
+            sl_tp_str = f"SL {sl} | TP1 {tp1}" if (sl is not None and tp1 is not None) else "—"
+            reasons = item.get("no_trade_reasons") or []
+            note = "QUALIFIED (>70%)" if is_qual else (reasons[0] if reasons else "Below threshold")
+
+            cells = [
+                str(item.get("symbol", "")),
+                str(item.get("timeframe", tf)),
+                str(item.get("decision", "NO TRADE")),
+                f"{conf:.2f}%",
+                "PASS" if is_qual else "BLOCKED",
+                p_str,
+                entry_str,
+                sl_tp_str,
+                note,
+            ]
+            for c_idx, val in enumerate(cells):
+                cell = QTableWidgetItem(val)
+                if is_qual:
+                    cell.setForeground(QColor(COLORS["bullish"]))
+                elif c_idx in (2, 4):
+                    cell.setForeground(QColor(COLORS["text_secondary"]))
+                self.table.setItem(r_idx, c_idx, cell)
+
+    def _handle_row_double_click(self, row: int, _col: int) -> None:
+        sym_item = self.table.item(row, 0)
+        if sym_item and sym_item.text():
+            self._on_open_symbol(sym_item.text().strip())

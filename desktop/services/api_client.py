@@ -71,6 +71,34 @@ class BackendApiClient:
             return resp.json()
 
 
+    def sync_feeds(self) -> dict[str, Any]:
+        with httpx.Client(timeout=httpx.Timeout(25.0, connect=5.0)) as client:
+            resp = client.post(f"{self.base_url}/api/v1/analysis/sync-feeds")
+            resp.raise_for_status()
+            return resp.json()
+
+    def scan_watchlist(
+        self,
+        symbols: list[str] | None = None,
+        timeframe: str = "H1",
+        include_mtf: bool = True,
+        supplied_candles_by_symbol: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "symbols": symbols or ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
+            "timeframe": timeframe,
+            "include_mtf": include_mtf,
+        }
+        if supplied_candles_by_symbol:
+            payload["supplied_candles_by_symbol"] = supplied_candles_by_symbol
+
+        with httpx.Client(timeout=self.timeout) as client:
+            resp = client.post(f"{self.base_url}/api/v1/analysis/scan", json=payload)
+            if resp.status_code >= 400:
+                detail = resp.json().get("detail", resp.text)
+                raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
+            return resp.json()
+
 class WorkerSignals(QObject):
     finished = Signal(object)
     error = Signal(str)
@@ -94,8 +122,4 @@ class ApiWorker(QRunnable):
         except Exception as exc:
             self.signals.error.emit(str(exc))
 
-    def sync_feeds(self) -> dict[str, Any]:
-        with httpx.Client(timeout=httpx.Timeout(25.0, connect=5.0)) as client:
-            resp = client.post(f"{self.base_url}/api/v1/analysis/sync-feeds")
-            resp.raise_for_status()
-            return resp.json()
+

@@ -61,5 +61,5 @@ def test_desktop_main_window_renders_analysis_bundle(monkeypatch):
 
     window._on_analysis_complete(mock_bundle)
     assert window.overview_view.decision_badge.text() == "BUY BIAS"
-    assert window.stack.count() == 8
+    assert window.stack.count() == 9
     window.close()

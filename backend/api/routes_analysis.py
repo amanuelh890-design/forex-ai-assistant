@@ -427,3 +427,176 @@ def sync_calendar_and_news(db: Session = Depends(get_db)) -> dict[str, Any]:
         cal_res = {"inserted": 0, "updated": 0, "total_fetched": 0, "error": exc.__class__.__name__}
     news_res = NewsIngestionService().sync_rss_feeds(db)
     return {"calendar": cal_res, "news": news_res}
+
+
+class WatchlistScanRequest(BaseModel):
+    symbols: list[str] = Field(
+        default_factory=lambda: ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"],
+        min_length=1,
+        max_length=16,
+    )
+    timeframe: str = Field(default="H1", min_length=1, max_length=16)
+    candle_count: int = Field(default=1000, ge=30, le=2000)
+    include_mtf: bool = Field(default=True)
+    mtf_timeframes: list[str] = Field(default_factory=lambda: ["D1", "H4", "H1", "M15"])
+    policy_overrides: dict[str, float] | None = Field(default=None)
+    institutional_bias_override: str | None = Field(default=None)
+    supplied_candles_by_symbol: dict[str, list[dict[str, Any]]] | None = Field(default=None)
+
+
+@router.post("/analysis/scan")
+def scan_watchlist_pairs(
+    request: WatchlistScanRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Scan multiple currency pairs/metals in one pass, enforce the >70.0% institutional
+    confidence gate on every symbol, and rank opportunities by confidence score.
+    """
+    try:
+        canonical_tf = normalize_timeframe(request.timeframe)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    settings = get_settings()
+    mt5_svc = MT5ReadOnlyService()
+    tech_engine = TechnicalAnalysisEngine()
+    mtf_engine = MultiTimeframeAndStrengthEngine(tech_engine)
+    fund_engine = FundamentalAnalysisEngine()
+    sent_engine = SentimentAnalysisEngine()
+    cal_svc = EconomicCalendarService()
+    ti_engine = TradingIntelligenceEngine(min_trade_confidence=settings.min_trade_confidence)
+
+    myfx_svc = MyfxbookService()
+    outlook_map: dict[str, dict[str, Any]] = {}
+    if myfx_svc.is_configured():
+        outlook_res = myfx_svc.fetch_community_outlook()
+        if outlook_res.get("status") == "ok":
+            fetched_iso = outlook_res["fetched_at_utc"].isoformat()
+            for item in outlook_res.get("symbols", []):
+                sym_key = item.get("symbol")
+                if sym_key:
+                    item_copy = dict(item)
+                    item_copy["fetched_at_utc"] = fetched_iso
+                    outlook_map[sym_key] = item_copy
+
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+
+    for raw_sym in request.symbols:
+        try:
+            canonical_symbol = normalize_symbol(raw_sym)
+        except ValueError as exc:
+            errors.append({"symbol": raw_sym, "error": str(exc)})
+            continue
+
+        digits = 3 if canonical_symbol.endswith("JPY") else (2 if canonical_symbol.startswith("XAU") else 5)
+        freshness_seconds: float | None = None
+        supplied_map = request.supplied_candles_by_symbol or {}
+
+        if canonical_symbol in supplied_map and supplied_map[canonical_symbol]:
+            candles = supplied_map[canonical_symbol]
+            candle_source = "supplied_snapshot"
+        else:
+            mt5_res = mt5_svc.fetch_ohlc_candles(
+                canonical_symbol,
+                canonical_tf,
+                count=request.candle_count,
+            )
+            if mt5_res.get("status") != "ok":
+                errors.append({
+                    "symbol": canonical_symbol,
+                    "error": f"MT5 unavailable ({mt5_res.get('status')})",
+                })
+                continue
+            candles = mt5_res["candles"]
+            freshness_seconds = mt5_res.get("freshness_seconds")
+            candle_source = "mt5"
+
+        try:
+            tech_report = tech_engine.analyze(canonical_symbol, canonical_tf, candles)
+        except ValueError as exc:
+            errors.append({"symbol": canonical_symbol, "error": str(exc)})
+            continue
+
+        mtf_report: dict[str, Any] | None = None
+        if request.include_mtf and candle_source == "mt5":
+            candles_by_tf: dict[str, list[dict[str, Any]]] = {canonical_tf: candles}
+            for raw_tf in request.mtf_timeframes:
+                try:
+                    tf_code = normalize_timeframe(raw_tf)
+                except ValueError:
+                    continue
+                if tf_code in candles_by_tf:
+                    continue
+                sub_res = mt5_svc.fetch_ohlc_candles(canonical_symbol, tf_code, count=1000)
+                if sub_res.get("status") == "ok" and len(sub_res["candles"]) >= 30:
+                    candles_by_tf[tf_code] = sub_res["candles"]
+            if len(candles_by_tf) > 1:
+                mtf_report = mtf_engine.analyze_multi_timeframe(canonical_symbol, candles_by_tf)
+
+        fund_report = fund_engine.analyze_pair(
+            db,
+            canonical_symbol,
+            policy_overrides=request.policy_overrides,
+        )
+        sent_report = sent_engine.analyze_pair(
+            db,
+            canonical_symbol,
+            retail_outlook_live=outlook_map.get(canonical_symbol),
+            institutional_bias_override=request.institutional_bias_override,
+        )
+        event_risk = cal_svc.get_pair_event_risks(db, canonical_symbol, lookahead_hours=24)
+
+        decision_packet = ti_engine.evaluate_opportunity(
+            symbol=canonical_symbol,
+            timeframe=canonical_tf,
+            technical=tech_report,
+            fundamental=fund_report,
+            sentiment=sent_report,
+            mtf=mtf_report,
+            event_risk=event_risk,
+            candle_freshness_seconds=freshness_seconds,
+            digits=digits,
+        )
+
+        conf_score = float(decision_packet["confidence_assessment"]["score"])
+        qualified = (
+            decision_packet["decision"] != "NO TRADE"
+            and conf_score > settings.min_trade_confidence
+        )
+        plan = decision_packet["trade_plan"]
+
+        results.append({
+            "symbol": canonical_symbol,
+            "timeframe": canonical_tf,
+            "candle_source": candle_source,
+            "decision": decision_packet["decision"],
+            "trading_direction": decision_packet["trading_direction"],
+            "confidence_score": conf_score,
+            "institutional_qualified": qualified,
+            "composite_score": decision_packet["composite_score"],
+            "pillar_scores": decision_packet["pillar_scores"],
+            "entry_zone_low": plan.get("entry_zone_low"),
+            "entry_zone_high": plan.get("entry_zone_high"),
+            "stop_loss": plan.get("stop_loss"),
+            "take_profit_1": plan.get("take_profit_1"),
+            "risk_reward_ratio": plan.get("risk_reward_ratio"),
+            "no_trade_reasons": decision_packet["no_trade_reasons"],
+        })
+
+    results.sort(key=lambda r: (r["institutional_qualified"], r["confidence_score"]), reverse=True)
+    qualified_count = sum(1 for r in results if r["institutional_qualified"])
+
+    return {
+        "analysis_only": True,
+        "timeframe": canonical_tf,
+        "min_trade_confidence": settings.min_trade_confidence,
+        "scanned_count": len(results),
+        "qualified_count": qualified_count,
+        "results": results,
+        "errors": errors,
+    }
