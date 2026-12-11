@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from backend.utils.normalizer import normalize_symbol
+from backend.services.normalizer import normalize_symbol
 
 
 def calculate_position_size(
@@ -61,7 +61,7 @@ def calculate_position_size(
     stop_distance_pips = round(price_diff / pip_size, 2)
     raw_lots = risk_amount_usd / risk_per_standard_lot_usd if risk_per_standard_lot_usd > 0 else 0.0
     # Floor to broker 0.01 lot increment so actual risk never exceeds target risk
-    recommended_lots = math.floor(raw_lots * 100.0) / 100.0
+    recommended_lots = math.floor(round(raw_lots * 100.0, 9)) / 100.0
 
     rr_ratio: float | None = None
     potential_profit_usd: float | None = None

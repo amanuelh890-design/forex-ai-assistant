@@ -698,8 +698,7 @@ class RiskCalculatorView(QWidget):
             lines.append("WARNINGS:")
             for w in warnings:
                 lines.append(f"  - {w}")
-        self.result_box.setPlainText("
-".join(lines))
+        self.result_box.setPlainText("\n".join(lines))
 
     def set_error(self, message: str) -> None:
         self.calc_btn.setEnabled(True)
